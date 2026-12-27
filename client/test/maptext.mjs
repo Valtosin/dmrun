@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
-import { loadFonts, MaptextLayer, maptextDomPosition, maptextRasterPosition, maptextRasterScale, maptextRevision, maptextStyle, maptextSurfaceNodes, setMaptextCss, skinFontFaces, tooltipFontFaces } from '../dist/maptext.js';
+import { typingOffsets, isChatPlane, labelMarkup, stackSpeech, speechBox, loadFonts, MaptextLayer, maptextDomPosition, maptextRasterPosition, maptextRasterScale, maptextRevision, maptextStyle, maptextSurfaceNodes, setMaptextCss, skinFontFaces, tooltipFontFaces } from '../dist/maptext.js';
 import { sanitize } from '../dist/sanitize.js';
-import { screenPositions } from '../dist/view.js';
+import { listedActionPosition, screenPositions } from '../dist/view.js';
 
 function mockGlobals(t, values) {
   for (const [name, value] of Object.entries(values)) {
@@ -405,4 +405,47 @@ test('an arbitrary skin TTF invalidates fallback rasters on arrival and uses int
   assert.deepEqual(requests, ['/play/rsc/fonts/dot.ttf', '/play/rsc/fonts/fusion.ttf']);
   assert.match(tooltipFontFaces('https://example.test'),
     /font-family:"Fixture Bitmap Mono";src:url\("https:\/\/example\.test\/play\/rsc\/fonts\/dot\.ttf"\)/);
+});
+
+test('speech clears both HUD panels and wraps on narrow displays', () => {
+  assert.deepEqual(speechBox(640, 188, 282, 1139), [546, 188]);
+  assert.deepEqual(speechBox(125, 188, 282, 1139), [288, 188]);
+  assert.deepEqual(speechBox(1140, 188, 282, 1139), [945, 188]);
+  assert.deepEqual(speechBox(100, 188, 20, 160), [26, 128]);
+});
+
+test('listed action slots wrap between the HUD panels and leave other controls alone', () => {
+  const at = loc => listedActionPosition(loc, 280, 710, 480);
+  assert.deepEqual(at('LEFT+0:7,TOP-0:-4'), [287, 444]);
+  assert.deepEqual(at('LEFT+12:7,TOP-0:-4'), [671, 444]);
+  assert.deepEqual(at('LEFT+13:7,TOP-0:-4'), [287, 412]);
+  assert.deepEqual(at('LEFT+0:7,TOP-1:-4'), [383, 412]);
+  assert.equal(at('LEFT:7,BOTTOM:4'), null);
+  assert.equal(at('LEFT+1:5,TOP-0:-4'), null);
+});
+
+test('speech stacks by measured height including wrapped lines and the upper edge', () => {
+  const line = { left: 10, right: 90, bottom: 150, height: 18 };
+  assert.deepEqual(stackSpeech([line, { ...line, height: 40 }, line], 200), [66, 88, 132]);
+  assert.deepEqual(stackSpeech([line, { ...line, left: 100, right: 140 }], 200), [132, 132]);
+  const top = { ...line, bottom: 10 };
+  assert.deepEqual(stackSpeech([top, top, top], 200), [48, 26, 4]);
+});
+
+test('Aleph speech and balloons follow z offsets without moving world labels', () => {
+  for (const plane of [30, 31, -180, -179, -389]) assert.ok(isChatPlane(plane));
+  for (const plane of [-8, 29, 32, 40, 240]) assert.ok(!isChatPlane(plane));
+});
+
+test('Aleph labels preserve timer size and raise tiny inline type', () => {
+  assert.equal(labelMarkup('<span style="font-size:16px !important;color:red">3:00</span>'),
+    '<span style="font-size:16px;color:red">3:00</span>');
+  assert.equal(labelMarkup("<span style='font-size:5px'>Боец</span>"),
+    "<span style='font-size:9px'>Боец</span>");
+  assert.equal(labelMarkup('font-size:4px'), 'font-size:4px');
+});
+
+test('speech reveal keeps Cyrillic, combining marks and emoji intact', () => {
+  assert.deepEqual(typingOffsets('Я👩‍🚀е\u0301!'), [0, 1, 6, 8]);
+  assert.deepEqual(typingOffsets(''), []);
 });

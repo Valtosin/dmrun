@@ -562,8 +562,8 @@ impl Default for AppConfig {
     fn default() -> Self {
         Self {
             ui_scale: default_ui_scale(),
-            theme_mode: ThemeMode::default(),
-            theme_style: ThemeStyle::default(),
+            theme_mode: ThemeMode::Dark,
+            theme_style: ThemeStyle::Flat,
             player_name: default_player_name(),
             locale: default_locale(),
             favorites: default_favorites(),
@@ -759,7 +759,7 @@ impl AppConfig {
             .apply_preset(crate::render::GraphicsPreset::Performance);
         self.render.resolution_scale = self.render.resolution_scale.min(1.0);
         self.render.anti_aliasing = crate::render::AntiAliasing::Off;
-        self.render.fog_of_war = false;
+        self.render.fog_of_war = true;
         self.render.radiance_cascades = false;
         self.render.reduce_plane_filters = true;
         self.render.vsync = true;
@@ -788,10 +788,6 @@ impl AppConfig {
         }
         if self.render.volumetric_beams {
             self.render.volumetric_beams = false;
-            changed = true;
-        }
-        if self.render.fog_of_war {
-            self.render.fog_of_war = false;
             changed = true;
         }
         if self.render.anti_aliasing != crate::render::AntiAliasing::Off {
@@ -931,6 +927,7 @@ impl AppConfig {
         let content = std::fs::read_to_string(path)
             .map_err(|e| format!("Failed to read config {}: {e}", path.display()))?;
         serde_json::from_str(&content)
+            .map(|config: Self| Self { theme_mode: ThemeMode::Dark, theme_style: ThemeStyle::Flat, ..config })
             .map_err(|e| format!("Failed to parse config {}: {e}", path.display()))
     }
 

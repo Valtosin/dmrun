@@ -123,18 +123,6 @@ impl DmrunApp {
             self.config.refresh_all_from_default();
         }
 
-        if let Some(theme_str) = payload
-            .get("themeMode")
-            .or_else(|| payload.get("theme_mode"))
-            .and_then(serde_json::Value::as_str)
-        {
-            if let Some(mode) = ThemeMode::parse_str(theme_str) {
-                self.config.theme_mode = mode;
-            }
-        }
-        if let Some(style) = payload.get("themeStyle").or_else(|| payload.get("theme_style")) {
-            self.config.theme_style = crate::config::ThemeStyle::from_value(style);
-        }
         if let Some(scale) = payload
             .get("uiScale")
             .or_else(|| payload.get("ui_scale"))
@@ -359,13 +347,6 @@ impl DmrunApp {
                 self.config.render.dust_density = v as f32;
             }
             if let Some(v) = render
-                .get("fogOfWar")
-                .or_else(|| render.get("fog_of_war"))
-                .and_then(serde_json::Value::as_bool)
-            {
-                self.config.render.fog_of_war = v;
-            }
-            if let Some(v) = render
                 .get("radianceCascades")
                 .or_else(|| render.get("radiance_cascades"))
                 .or_else(|| render.get("gi2d"))
@@ -394,18 +375,6 @@ impl DmrunApp {
                 .and_then(serde_json::Value::as_f64)
             {
                 self.config.render.gi_intensity = v as f32;
-            }
-            if let Some(v) = render
-                .get("scalingMode")
-                .or_else(|| render.get("scaling_mode"))
-                .or_else(|| render.get("mapScaling"))
-                .or_else(|| render.get("map_scaling"))
-                .and_then(serde_json::Value::as_str)
-            {
-                if let Ok(mode) = serde_json::from_value(v.trim().to_ascii_lowercase().into()) {
-                    self.config.render.scaling_mode = mode;
-                    self.pending_viewport_config = Some(self.effective_viewport_config());
-                }
             }
             self.config.render.sanitize_clamped();
             let patched_vsync = render.get("vsync").and_then(serde_json::Value::as_bool);

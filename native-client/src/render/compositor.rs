@@ -1576,6 +1576,7 @@ pub struct WgpuCompositor {
     stage_viewport: Option<StageViewport>,
     viewport_config: ViewportConfig,
     last_logical_size: [f32; 2],
+    pub(crate) speech_bounds: [f32; 2],
     last_egui_filter: Option<wgpu::FilterMode>,
     fog_tex: Option<(wgpu::Texture, wgpu::TextureView, u32, u32)>,
     fog_polar_tex: Option<(wgpu::Texture, wgpu::TextureView)>,
@@ -1976,7 +1977,8 @@ impl WgpuCompositor {
         };
         // Pass the actual `output_target -> swapchain` scale ratio (NOT `pw / logical`, which
         // over-sharpened/warped HiDPI output targets in `fs_present_stage`!).
-        let scale_x = (pw.max(1) as f32) / (out_w as f32);
+        let span = crate::scene::camera::aleph_map_span(pw, ph, logical, &cfg);
+        let scale_x = (pw.max(1) as f32) / (out_w as f32 * span);
         let scale_y = (ph.max(1) as f32) / (out_h as f32);
         let uniform = PostUniformRaw {
             logical_size: logical,
@@ -1993,7 +1995,7 @@ impl WgpuCompositor {
             p1: [
                 settings.sharpening.clamp(0., 1.),
                 u8::from(use_linear) as f32,
-                0.,
+                span,
                 0.,
             ],
             color: [0.0; 4],
@@ -4376,6 +4378,13 @@ impl WgpuCompositor {
             return 0;
         }
         let used_maptext_rev = self.maptext.sync_cjk_fallback_and_revision();
+        let [width, height] = self.last_logical_size;
+        let span = self.stage_viewport.map_or(1., |stage| {
+            crate::scene::camera::aleph_map_span(stage.width, stage.height, [width, height], &self.viewport_config)
+        });
+        let [left, right] = self.speech_bounds.map(|anchor| width * (0.5 + (anchor - 0.5) * span));
+        let left = left.max(0.) + 3.;
+        let right = right.min(width) - 3.;
         let tile = crate::scene::TILE_LOGICAL.get();
         let cam_off = camera.camera_offset_at(now_ms, self.anim.world_time());
         let motion = self.raster_motion(cam_off);
@@ -4398,21 +4407,35 @@ impl WgpuCompositor {
             ..
         } = self;
 
+        let mut labels: Vec<usize> = Vec::new();
         let dep_slice: &[MaptextOp] = if include_cached_departing {
             cached_static_departing_maptext.as_slice()
         } else {
             &[]
         };
 
-        for mt in cached_static_maptext
-            .iter()
-            .chain(dep_slice.iter())
-            .chain(scratch_dynamic_maptext.iter())
-        {
+        let is_timer = |mt: &MaptextOp| mt.screen && mt.plane == 40 && mt.w == 256.
+            && mt.h == 64. && mt.html.contains("katanafont") && mt.html.contains("#ff7777");
+        let texts = cached_static_maptext.iter().chain(dep_slice.iter()).chain(scratch_dynamic_maptext.iter());
+        let timer_space = if texts.clone().any(|mt| mt.alpha > 0. && is_timer(mt)) { 24. } else { 0. };
+        for mt in texts {
             if mt.alpha <= 0.0 || mt.html.trim().is_empty() {
                 continue;
             }
-            let Some(raster) = maptext.rasterize(&mt.html, mt.w, mt.h, dpr) else {
+            let combat = !mt.screen && mt.w == 96. && mt.html.contains("VCR OSD Mono");
+            // Aleph repeats the speech and balloon planes every 210 planes below z=1.
+            let chat_plane = mt.plane <= 31 && matches!(mt.plane.rem_euclid(210), 30 | 31);
+            let speech = combat || (!mt.screen && (chat_plane || mt.html.contains("center katanafont")));
+            let feed = mt.screen && mt.w == 210. && mt.h == 108. && mt.html.contains("text-align:right");
+            let density = if speech { dpr.max(2.) } else { dpr };
+            let feed_html;
+            let html = if feed {
+                feed_html = mt.html.replace('🔪', "→").replace("</br></br>", "<br>");
+                &feed_html[..]
+            } else {
+                &mt.html[..]
+            };
+            let Some(raster) = maptext.rasterize_label(html, mt.w, mt.h, density, speech) else {
                 continue;
             };
             let region = mega_atlas.ensure_uploaded(
@@ -4457,6 +4480,18 @@ impl WgpuCompositor {
                 let tcy = orig_cy + (d * dcx + e * dcy) + f;
                 [tcx - raster.logical_w * 0.5, tcy - raster.logical_h * 0.5]
             };
+            let (qx, qy) = if is_timer(mt) {
+                ((right - 52.).max(left), height - tile - 27. + raster.logical_offset_y)
+            } else if feed {
+                ((right - mt.w + raster.logical_offset_x).max(left), height - mt.h - tile - 5. - timer_space + raster.logical_offset_y)
+            } else if speech {
+                labels.push(scratch_ready_maptext.len());
+                let x = qx.clamp(left, (right - raster.logical_w).max(left));
+                let y = qy.clamp(2., (height - raster.logical_h - 2.).max(2.));
+                (x, y)
+            } else {
+                (qx, qy)
+            };
             let (tint_rgba, color_matrix) = prebake_sprite_color(&mt.colors);
             let sort_seq = mt
                 .after_seq
@@ -4481,9 +4516,31 @@ impl WgpuCompositor {
                 affine_abcd: [a, b, d, e],
                 tint_rgba,
                 color_matrix,
-                alpha_bits: mt.alpha.clamp(0.0, 1.0).to_bits(),
+                alpha_bits: (mt.alpha * if combat { 1.8 } else { 1. }).clamp(0.0, 1.0).to_bits(),
                 pixelated: raster.pixelated,
             });
+        }
+        // Position tight glyph quads in map coordinates (+Y up).
+        labels.sort_by(|&a, &b| scratch_ready_maptext[a].pos_size[1]
+            .total_cmp(&scratch_ready_maptext[b].pos_size[1]).then(b.cmp(&a)));
+        let mut occupied: Vec<[f32; 4]> = Vec::new();
+        for index in labels {
+            let rect = &mut scratch_ready_maptext[index].pos_size;
+            let [x, mut y, w, h] = *rect;
+            let mut below = height - 2.;
+            for &[ox, oy, ow, oh] in &occupied {
+                if x + w + 2. <= ox || ox + ow + 2. <= x { continue; }
+                below = below.min(oy - 2.);
+                if y + h + 2. > oy { y = y.max(oy + oh + 2.); }
+            }
+            if y + h > height - 2. { y = below - h; }
+            rect[1] = y;
+            if y >= 0. {
+                let at = occupied.partition_point(|other| other[1] < y);
+                occupied.insert(at, *rect);
+            } else {
+                rect[1] = -h - 2.;
+            }
         }
         if self.cached_static_maptext.is_empty() && self.scratch_dynamic_maptext.is_empty() {
             0

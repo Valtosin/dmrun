@@ -155,7 +155,7 @@ impl RenderSettings {
             drag_ghost: true,
             anti_aliasing: if ultra {
                 AntiAliasingMode::Smaa
-            } else if enhanced {
+            } else if !performance {
                 AntiAliasingMode::SharpBilinear
             } else {
                 AntiAliasingMode::Off

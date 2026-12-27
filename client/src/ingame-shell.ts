@@ -12,7 +12,7 @@ import { ContextMenu } from './context-menu.js';
 import { compositionGuard, isCompositionKey } from './input.js';
 import { orderGroupedDrawOps, sortDrawOps } from './layer.js';
 import { MapCursor } from './map-cursor.js';
-import { decodeInlineImages, loadFonts, maptextStyle, setMaptextCss, skinFontFaces, tooltipFontFaces } from './maptext.js';
+import { decodeInlineImages, loadFonts, labelCss, maptextStyle, setMaptextCss, skinFontFaces, tooltipFontFaces } from './maptext.js';
 import { readBridgeToken, type ShellToHostMsg, type SubmapBatch, type SubmapMouseMsg } from './native-bridge.js';
 import { MAX_STEP_INTERVAL_MS, trajectoryGlide, type StepGlide } from './movement-glide.js';
 import { buildPromptList } from './prompt-list.js';
@@ -424,7 +424,10 @@ export abstract class InGameShellController {
     this.skinClasses = new Set();
 
     const rules = map?.style ?? '';
-    const css = (defaults ? `#maptext{${defaults}}\n` : '') + maptextStyle(rules, '#maptext', this.skinClasses);
+    const css = (defaults ? `#maptext{${defaults}}\n` : '') + maptextStyle(
+      rules.replace(/(font-size:[^;}]+?)\s*!important/gi, '$1'),
+      '#maptext', this.skinClasses,
+    ) + labelCss;
     if (!this.host.native) setMaptextCss(css);
     this.skinStyle?.remove();
     this.skinStyle = undefined;
@@ -632,12 +635,33 @@ export abstract class InGameShellController {
     return w;
   }
 
+  // Aleph sends the full-height HUD columns as percentages of mapwindow.
+  // Its winset pixels already include the viewport delta from the DMF design.
+  private alephColumn(id: string, width: number): [number, number] | undefined {
+    const props = this.controlOverrides.get(id);
+    if (!props?.anchor1 || !props.anchor2) return;
+    const left = Math.round(parseFloat(props.anchor1) * width / 100);
+    const right = Math.round(parseFloat(props.anchor2) * width / 100);
+    if (left >= 0 && right > left && right <= width) return [left, right - left];
+  }
+
   layoutOverlays(): void {
     const stageW = this.stageEl.clientWidth || Math.round(this.stageEl.getBoundingClientRect().width);
     const stageH = this.stageEl.clientHeight || Math.round(this.stageEl.getBoundingClientRect().height);
     for (const w of this.windows.values()) {
       if (!w.overlay) continue;
-      const [x, y, width, height] = controlBox(w.overlay, stageW, stageH, this.controlOverrides.get(w.id));
+      const live = this.controlOverrides.get(w.id);
+      let [x, y, width, height] = controlBox(w.overlay, stageW, stageH, live);
+      if (w.id === 'logchat' || w.id === 'hudfiller') {
+        const col = this.alephColumn(w.id, stageW);
+        if (col) [x, y, width, height] = [col[0], 0, col[1], stageH];
+        else if (live?.anchor1 === '100,0') {
+          // Observer chat keeps a fixed margin on the right.
+          width = Math.min(width, Math.max(1, stageW - 2 * y));
+          x = Math.max(0, stageW - width - y);
+          height = Math.max(1, stageH - 2 * y);
+        }
+      }
       Object.assign(w.box.style, floatingPosition(x, y), { width: `${width}px`, height: `${height}px` });
       this.postBox(w);
       this.syncSubMaps(w);
@@ -727,7 +751,8 @@ export abstract class InGameShellController {
     if (control) {
       const w = this.windows.get(id) ?? this.createOverlay(id, control);
       w.wantFocus ??= skinFlag(this.controlProps(id)?.focus, false);
-      w.utility = hiddenBrowserGeometry({ size: control.size.join('x') }, this.win.innerWidth || 1280, this.win.innerHeight || 720, false);
+      w.utility = id !== 'logchat' && id !== 'hudfiller' &&
+        hiddenBrowserGeometry({ size: control.size.join('x') }, this.win.innerWidth || 1280, this.win.innerHeight || 720, false);
       this.setWindowHtml(w, html);
       this.show(w, this.visibleControl(id) ?? control.visible);
       return;

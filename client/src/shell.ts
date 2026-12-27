@@ -3450,7 +3450,6 @@ const renderers: readonly RendererPreference[] = ['auto', 'webgpu', 'webgl', 'ca
 const scalingModes: readonly MapScaling[] = ['fit', 'integer', 'pixel', 'stretch'];
 type DisplayStorage = Pick<Storage, 'getItem' | 'setItem'>;
 const displayToggles = {
-  sightShade: 'sight-shade',
   preferBinaryView: 'prefer-binary-view',
   pixelMovement: 'pixel-movement',
   cameraSmoothing: 'camera-smoothing',
@@ -3487,9 +3486,9 @@ export function applyUiScale(scale: number = loadDisplaySettings().uiScale): num
 function normalizeDisplay(value: Partial<DisplaySettings>): DisplaySettings {
   return {
     renderer: value.renderer && renderers.includes(value.renderer) ? value.renderer : 'auto',
-    scaling: value.scaling && scalingModes.includes(value.scaling) ? value.scaling : 'fit',
+    scaling: 'stretch',
     uiScale: normalizeUiScale(value.uiScale),
-    sightShade: value.sightShade !== false,
+    sightShade: true,
     preferBinaryView: value.preferBinaryView !== false,
     pixelMovement: value.pixelMovement !== false,
     cameraSmoothing: value.cameraSmoothing !== false,
@@ -3560,7 +3559,7 @@ export function mapScale(fit: number, mode: MapScaling): number {
 }
 
 export function mapDisplaySize(width: number, height: number, availableWidth: number, availableHeight: number, mode: MapScaling, dpr = 1) {
-  if (mode === 'stretch') return { width: availableWidth, height: availableHeight };
+  if (mode === 'stretch') return { width: availableHeight * width / height, height: availableHeight };
   if (mode === 'fit') {
     return availableWidth / width <= availableHeight / height
       ? { width: availableWidth, height: availableWidth * height / width }
@@ -3902,7 +3901,7 @@ let activeShellThemeMode: ShellThemeMode = 'dark';
 let themeWatcherWindow: Window | undefined;
 
 function normalizeThemeMode(mode: string | null | undefined): ShellThemeMode {
-  return mode === 'light' || mode === 'system' || mode === 'dark' ? mode : 'dark';
+  return 'dark';
 }
 
 function resolveShellTheme(mode: ShellThemeMode): 'dark' | 'light' {
@@ -4544,7 +4543,8 @@ function renderSettings() {
   const quality = currentSettings.quality;
   $<HTMLSelectElement>('quality-preset').value = quality.preset;
   for (const key of selectKeys) {
-    const select = $<HTMLSelectElement>(key === 'scalingMode' ? 'map-scaling' : `quality-${key}`);
+    if (key === 'scalingMode') continue;
+    const select = $<HTMLSelectElement>(`quality-${key}`);
     if (key === 'resolutionScale' || key === 'fpsLimit') {
       const value = quality[key];
       if (select.options && !Array.from(select.options).some(option => option.value === value)) {
@@ -4663,7 +4663,8 @@ function setupPlayerControls() {
     setQuality(name ? applyQualityPreset(currentSettings.quality, name) : { ...currentSettings.quality, preset: 'custom' });
   };
   for (const key of selectKeys) {
-    const input = $<HTMLSelectElement>(key === 'scalingMode' ? 'map-scaling' : `quality-${key}`);
+    if (key === 'scalingMode') continue;
+    const input = $<HTMLSelectElement>(`quality-${key}`);
     input.onchange = () => setQuality(overrideQuality(currentSettings.quality, key, input.value));
   }
   for (const key of toggles) {
@@ -4753,12 +4754,12 @@ function setupPlayerControls() {
               setAudio(next);
             }
             if (p.uiScale !== undefined || p.developerMode !== undefined || p.preferBinaryView !== undefined ||
-                r?.smoothCamera !== undefined || r?.dragGhost !== undefined || r?.fogOfWar !== undefined) {
+                r?.smoothCamera !== undefined || r?.dragGhost !== undefined) {
               const d = currentSettings.display;
               setDisplay({ ...d, uiScale: p.uiScale === undefined ? d.uiScale : normalizeUiScale(Math.round(p.uiScale * 100)),
                 developerMode: p.developerMode ?? d.developerMode, preferBinaryView: p.preferBinaryView ?? d.preferBinaryView,
                 cameraSmoothing: r?.smoothCamera ?? d.cameraSmoothing, dragGhost: r?.dragGhost ?? d.dragGhost,
-                sightShade: r?.fogOfWar ?? d.sightShade });
+                sightShade: true });
             }
             if (r) {
               const name = namedPreset(r.preset);

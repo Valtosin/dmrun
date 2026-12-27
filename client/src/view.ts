@@ -420,3 +420,13 @@ export function subMapFitBox(op: DrawOp, w = 0, h = 0, tile = TILE): [number, nu
   }
   return [op.px, op.py, w, h];
 }
+
+// Aleph's listed actions encode a 16-column slot in screen_loc. Only
+// reflow this group, leaving free-positioned HUD items at their saved offsets.
+export function listedActionPosition(loc: string, left: number, right: number, height: number): [number, number] | null {
+  const match = /^LEFT\+(\d+):7,TOP-(\d+):-4$/i.exec(loc);
+  if (!match) return null;
+  const slot = Number(match[2]) * 16 + Number(match[1]);
+  const columns = Math.max(1, Math.min(16, Math.floor((right - left - 7) / TILE)));
+  return [left + 7 + slot % columns * TILE, height - 4 - (1 + Math.floor(slot / columns)) * TILE];
+}

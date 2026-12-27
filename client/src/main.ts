@@ -59,7 +59,7 @@ import { GLTextures, type TexturePinToken } from './gl-textures.js';
 import { SoundPlayer } from './sound.js';
 import { CameraFollow, FrameClock, FramePacer, MapFeedback, PerformanceMeter, reducedMotion, wireBytes } from './game-feel.js';
 import {
-  loadFonts, maptextDomPosition, maptextRasterPosition, maptextRevision, maptextSurfaceNodes, MaptextLayer,
+  loadFonts, isChatPlane, speechBox, maptextDomPosition, maptextRasterPosition, maptextRevision, maptextSurfaceNodes, MaptextLayer,
   type MaptextItem,
 } from './maptext.js';
 import { appAlphaAnimationEnd, appEffectiveAlpha, appearanceEnd, sample, sampleFilter } from './animate.js';
@@ -88,7 +88,7 @@ import {
   SpriteTimelines, tint, TILE, type ClipAnchor, type DrawOp, type LoadedIcon, type MaptextOp, type SpritePlayback,
 } from './sprites.js';
 import {
-  computePlaneHitModes, departingViewEdge, glideAt, isSecondaryMapScreenLoc, screenPositions, subMapOps,
+  computePlaneHitModes, departingViewEdge, glideAt, isSecondaryMapScreenLoc, listedActionPosition, screenPositions, subMapOps,
   type PlaneHitMode,
 } from './view.js';
 import { cacheResourceUrl } from './sanitize.js';
@@ -280,6 +280,24 @@ function spliceRange<T>(list: T[], start: number, deleteCount: number, items: re
 }
 
 const ZERO_OFFSET = [0, 0] as const;
+
+function isCombatText(m: MaptextOp): boolean {
+  return !m.screen && m.w === 96 && m.html.includes('VCR OSD Mono');
+}
+
+function isRoundTimer(m: MaptextOp): boolean {
+  return m.screen && m.plane === 40 && m.w === 256 && m.h === 64
+    && m.html.includes('katanafont') && m.html.includes('#ff7777');
+}
+
+function isKillfeed(m: MaptextOp): boolean {
+  return m.screen && m.w === 210 && m.h === 108 && m.html.includes('text-align:right');
+}
+
+function isSpeech(m: MaptextOp): boolean {
+  return isRoundTimer(m) || isKillfeed(m) || isCombatText(m)
+    || (!m.screen && (isChatPlane(m.plane) || m.html.includes('center katanafont')));
+}
 
 class Game extends InGameShellController {
   protected readonly mode = 'ingame';
@@ -497,6 +515,7 @@ class Game extends InGameShellController {
   private staticRows = new WeakMap<Atom, {
     revision: number; sequence: number; count: number; ops: DrawOp[]; noMouseOps?: DrawOp[]; hits: DrawOp[]; texts: MaptextOp[]; relocatable: boolean; sideMap: boolean; inheritedAlpha: number;
   }>();
+  private ghostHudInset = 0;
   private screenRows = new WeakMap<ViewMsg['screen'][number], {
     rx: number; ry: number; pipeline: ViewMsg['pipeline']; positions: [number, number][]; rows: Atom[]; grid: [number, number] | null;
   }>();
@@ -508,6 +527,8 @@ class Game extends InGameShellController {
   private animationRevision = 0;
   /** maptext boxes of the current view and the layer that draws them. */
   maptexts: MaptextOp[] = [];
+  private speech: MaptextOp[] = [];
+  private speechLayer?: MaptextLayer;
   private lastMaptextRevision = -1;
   maptextLayer = new MaptextLayer($<HTMLDivElement>('maptext'), (html) => this.sanitizeOutput(html));
   /** Atoms sliding to their new tile, by atom id, and the eye's own slide. */
@@ -732,7 +753,7 @@ class Game extends InGameShellController {
   private input!: GameInput;
   private pendingPings = new Map<number, number>();
   private lastPongAt: number | null = null;
-  mousePress: { button: 'left' | 'right' | 'middle'; x: number; y: number; lx: number; ly: number; downAt: number; dragging: boolean; previewReady: boolean; pointerId: number; lastDragId: number | undefined; lastDragAt: number; readonly source: ReturnType<Game['hit']> } | null = null;
+  mousePress: { both?: boolean; chorded?: boolean; button: 'left' | 'right' | 'middle'; x: number; y: number; lx: number; ly: number; downAt: number; dragging: boolean; previewReady: boolean; pointerId: number; lastDragId: number | undefined; lastDragAt: number; readonly source: ReturnType<Game['hit']> } | null = null;
   private dragPreview?: { ghost: HTMLCanvasElement; offsetX: number; offsetY: number };
   private hasCustomMapCursor = false;
   private dragGhostEnabled = true;
@@ -790,10 +811,8 @@ class Game extends InGameShellController {
     params.set('ext2', '1');
     if (viewMode === 'bin') params.set('view_fallback', 'delta');
     if (search.get('edge') !== 'off') params.set('edge', 'guard');
-    if (search.get('sight') !== 'off') {
-      params.set('sight', 'shade');
-      params.set('sight_turf', '1');
-    }
+    params.set('sight', 'shade');
+    params.set('sight_turf', '1');
     if (search.get('poses') !== '0') params.set('poses', '1');
     if (!replay) try {
       const resume = sessionStorage.getItem('dmrun-resume');
@@ -1320,6 +1339,8 @@ class Game extends InGameShellController {
     this.particleSlots.clear();
     this.dirtyParticleEmitters.clear();
     this.subMapEmitters.clear();
+    this.speech = [];
+    this.speechLayer?.updateSpeech([], 0, 0);
     this.maptexts = [];
     this.maptextLayer.update([],false);
     this.pipelineRendered.clear();
@@ -1879,6 +1900,37 @@ class Game extends InGameShellController {
     });
   }
 
+  private stageWidth = 0;
+  private stageHeight = 0;
+  private actionLeft = 0;
+  private actionRight = 0;
+
+  override layoutOverlays(): void {
+    super.layoutOverlays();
+    if (!this.canvas) return;
+    const map = this.controlOverrides.get('map');
+    const start = parseFloat(map?.anchor1 ?? '');
+    const end = parseFloat(map?.anchor2 ?? '');
+    const stage = this.stageEl;
+    this.stageWidth = stage.clientWidth;
+    this.stageHeight = stage.clientHeight;
+    let left = 0, right = 0;
+    if (start > 0 && end > start && end <= 100 && stage.clientHeight) {
+      // The map stays full-height behind both panels. Convert the visible
+      // interval to logical map pixels, including horizontal cropping.
+      const span = stage.clientWidth * this.canvas.height / stage.clientHeight;
+      const origin = (this.canvas.width - span) / 2;
+      left = Math.max(0, Math.ceil(origin + span * start / 100));
+      right = Math.min(this.canvas.width, Math.floor(origin + span * end / 100));
+    }
+    if (left !== this.actionLeft || right !== this.actionRight) {
+      this.actionLeft = left;
+      this.actionRight = right;
+      this.screenRows = new WeakMap();
+      if (this.view) this.layoutDirty = true;
+    }
+  }
+
   fitCanvas() {
     const wrap = this.canvas.parentElement!;
     const stage = $('stage');
@@ -1887,6 +1939,14 @@ class Game extends InGameShellController {
     const mode = this.settings.display.scaling;
     const { width, height } = mapDisplaySize(this.canvas.width, this.canvas.height,
       stage.clientWidth, stage.clientHeight, mode, window.devicePixelRatio || 1);
+    // The map is cropped horizontally. Keep Aleph's LEFT,BOTTOM ghost
+    // column inside the visible area, in logical map pixels for hit tests.
+    const inset = Math.max(0, Math.ceil((width - stage.clientWidth) * this.canvas.width / (2 * width)));
+    if (inset !== this.ghostHudInset) {
+      this.ghostHudInset = inset;
+      this.screenRows = new WeakMap();
+      if (this.view) this.layoutDirty = true;
+    }
     this.presentationDpr = window.devicePixelRatio || 1;
     // Cap integrated GPU backing unless the user explicitly chose supersampling (>100%).
     // Changing unrelated options (e.g. fpsLimit or volumetric) sets preset='custom' and must not
@@ -2729,6 +2789,20 @@ class Game extends InGameShellController {
       let placement = this.screenRows.get(screen);
       if (!placement || placement.rx !== m.rx || placement.ry !== m.ry || placement.pipeline !== m.pipeline) {
         const positions = screenPositions(loc, m.rx * 2 + 1, m.ry * 2 + 1);
+        // The two half-tile deck arrows share the row below ghost actions.
+        if (app.p === 40 && /^LEFT(?:[+:-][\d:-]+)?,(?:TOP|BOTTOM)/i.test(loc) && positions.length === 1) {
+          const action = this.actionRight > this.actionLeft
+            ? listedActionPosition(loc, this.actionLeft, this.actionRight, this.canvas.height) : null;
+          const ghostAction = /^(jumptomob|orbit|reenter_corpse|teleport|talk_wheel|spawners|pai)$/.test(app.s ?? '');
+          for (const pos of positions) {
+            if (action) {
+              [pos[0], pos[1]] = action;
+              continue;
+            }
+            pos[0] += this.ghostHudInset;
+            if (ghostAction) pos[1] += TILE / 2;
+          }
+        }
         const grid = m.pipeline && app.i && !app.an && !app.particles && app.m === 0 && !app.tr && !app.rs && !app.rt && !(app.o?.length || app.u?.length) && (!app.b || app.b === 1)
           ? tileGrid(positions, TILE) : null;
         const top = { p: 0, ...app };
@@ -2755,7 +2829,10 @@ class Game extends InGameShellController {
       }
     }
     this.particleAssetRevision = assetRevision();
-    this.maptexts = maptexts;
+    // Runechat is UI attached to a world position. Never downsample its
+    // glyphs into the map texture or draw it twice in the plane pipeline.
+    this.speech = maptexts.filter(isSpeech);
+    this.maptexts = this.speech.length ? maptexts.filter(m => !isSpeech(m)) : maptexts;
     this.ops = this.orderOps(ops, this.ops, previousOrder);
     const eyeId = m.eyeId ?? m.mobId;
     this.drawsEye = eyeId !== undefined && this.ops.some(op => !op.screen && op.id === eyeId && !!op.icon && op.alpha > 0);
@@ -2943,6 +3020,69 @@ class Game extends InGameShellController {
   /** BYOND's legacy info panels (Stat(), stat(), statpanel()): one tab per
    * panel above the verb list; the shown tab is client.statpanel. */
 
+  private drawSpeech(): void {
+    if (!this.speech.length) {
+      this.speechLayer?.updateSpeech([], 0, 0);
+      return;
+    }
+    const width = this.stageWidth, height = this.stageHeight;
+    if (!width || !height) return;
+    const scale = height / this.canvas.height;
+    const origin = (width - this.canvas.width * scale) / 2;
+    const left = Math.max(0, origin + this.actionLeft * scale);
+    const right = Math.min(width, origin + (this.actionRight || this.canvas.width) * scale);
+    if (right - left <= 12) {
+      this.speechLayer?.updateSpeech([], 0, 0);
+      return;
+    }
+    if (!this.speechLayer) {
+      const root = document.createElement('div');
+      root.className = 'say-text';
+      this.stageEl.append(root);
+      this.speechLayer = new MaptextLayer(root, html => this.sanitizeOutput(html));
+    }
+    const size = Math.max(14, Math.round(9 * scale));
+    const items: MaptextItem[] = [];
+    const timer = this.speech.find(m => m.alpha > 0 && isRoundTimer(m));
+    const timerSize = Math.max(20, Math.round(16 * scale));
+    for (const m of this.speech) {
+      if (m.alpha <= 0) continue;
+      if (m === timer || isKillfeed(m)) {
+        if (m !== timer && !m.html.includes('<font')) continue;
+        const w = Math.min(right - left - 12, Math.max(280, Math.round(m.w * scale)));
+        // Reserve any rows occupied by action buttons above the feed.
+        let top = 6;
+        for (const row of this.view!.screen) {
+          const pos = listedActionPosition(row[1], this.actionLeft, this.actionRight, this.canvas.height);
+          if (pos && origin + (pos[0] + TILE) * scale > right - w - 6) {
+            top = Math.max(top, Math.ceil(height - pos[1] * scale) + 6);
+          }
+        }
+        if (m === timer) {
+          items.push({ key: 'timer', kind: 'timer', html: m.html,
+            x: Math.floor(right - w - 6), y: top, w, h: 0, alpha: m.alpha });
+          continue;
+        }
+        if (timer) top += Math.ceil(timerSize * 1.15) + 4;
+        items.push({ key: 'feed', kind: 'feed', html: m.html.replace(/<\/br><\/br>/gi, '<br>').replaceAll('🔪', '→'),
+          x: Math.floor(right - w - 6), y: top, w, h: 0, alpha: m.alpha });
+        continue;
+      }
+      const combat = isCombatText(m);
+      const [x, y] = this.spriteBox(m);
+      const center = origin + (x + m.mx + m.w / 2) * scale;
+      const bottom = height - (y + m.my) * scale;
+      const [px, w] = speechBox(center, m.w * scale, left, right);
+      if (center + w / 2 < 0 || center - w / 2 > width || bottom < 0 || bottom - m.h * scale > height) continue;
+      // A disappearing neighbour must not restart another speaker's animation.
+      const key = m.html.includes('aleph-typed') ? `speech:${m.id}:${m.layer}` : String(items.length);
+      items.push({ key, kind: combat ? 'combat' : 'say', html: m.html,
+        x: Math.round(px), y: Math.min(height - 4, Math.round(bottom)), w, h: 0,
+        alpha: combat ? Math.min(1, m.alpha * 1.8) : m.alpha });
+    }
+    this.speechLayer.updateSpeech(items, height, size, timerSize);
+  }
+
   /** Place each maptext box like its sprite: (maptext_x, maptext_y) from the
    * atom's pixel position in BYOND's bottom-up coordinates.
    * Legacy views use the DOM layer. Pipeline views use it for boxes whose
@@ -2951,6 +3091,7 @@ class Game extends InGameShellController {
     const v = this.view;
     if (!v) return;
     this.ensureLayout();
+    this.drawSpeech();
     const list = this.maptexts;
     if (v.pipeline) {
       const mtRev = maptextRevision();
@@ -3261,7 +3402,7 @@ class Game extends InGameShellController {
     }
     const sl = screenLoc(mx, my);
     const vis = h?.vx !== undefined && h?.vy !== undefined ? { vx: h.vx + 1, vy: h.vy + 1 } : {};
-    this.send({ t, id: h?.id ?? 0, ix: (h?.ix ?? 15) + 1, iy: (h?.iy ?? 15) + 1, ...vis, button, shift: ev.shiftKey, ctrl: ev.ctrlKey, alt: ev.altKey, sl });
+    this.send({ t, buttons: ev.buttons, id: h?.id ?? 0, ix: (h?.ix ?? 15) + 1, iy: (h?.iy ?? 15) + 1, ...vis, button, shift: ev.shiftKey, ctrl: ev.ctrlKey, alt: ev.altKey, sl });
     return h;
   }
 
@@ -3383,6 +3524,10 @@ class Game extends InGameShellController {
       this.send({ t: 'mouse_drop', id: 0, button: press.button });
       if (this.hoverPoint) this.hoverPending = true;
     }
+    if (press.both) {
+      this.send({ t: 'mouse_up', id: 0,
+        button: press.button === 'right' ? 'left' : 'right' });
+    }
     this.send({ t: 'mouse_up', id: 0, button: press.button });
   }
 
@@ -3500,7 +3645,27 @@ class Game extends InGameShellController {
     });
     window.addEventListener('pointermove', (e) => {
       const press = this.mousePress;
-      if (!press?.source || e.pointerId !== press.pointerId) return;
+      if (!press || e.pointerId !== press.pointerId) return;
+      // Pointer Events report intermediate button changes as pointermove.
+      if (press.button !== 'middle' && (e.button === 0 || e.button === 2)) {
+        const changed = mouseButton(e);
+        if ((e.buttons & 3) === 3 && !press.both && changed !== press.button) {
+          if (changed === 'right' && wantsMenu(e)) return;
+          press.both = press.chorded = true;
+          press.previewReady = false;
+          this.clearDragPreview();
+          this.sendMouse(e, 'mouse_down', changed);
+        } else if (press.both && (e.buttons & 3) !== 3) {
+          this.sendMouse(e, 'mouse_up', changed);
+          press.both = false;
+          press.button = changed === 'left' ? 'right' : 'left';
+          this.suppressClick = this.suppressDblClick = true;
+        } else if (changed === press.button && !(e.buttons & (e.button === 0 ? 1 : 2))) {
+          this.cancelMousePress();
+        }
+        return;
+      }
+      if (!press.source) return;
       const dist = Math.hypot(e.clientX - press.x, e.clientY - press.y);
       if (!press.dragging) {
         if (dist < (press.button === 'left' ? 6 : 3)) return;
@@ -3535,15 +3700,20 @@ class Game extends InGameShellController {
       const press = this.mousePress;
       if (!press || e.pointerId !== press.pointerId) return;
       const button = mouseButton(e);
-      if (button !== press.button) return;
+      if (press.both || button !== press.button) {
+        this.cancelMousePress();
+        return;
+      }
       try { this.canvas.releasePointerCapture(press.pointerId); } catch {}
       if (press.dragging) {
-        this.sendMouse(e, 'mouse_drop', button);
+        if (!press.chorded) this.sendMouse(e, 'mouse_drop', button);
         if (this.hoverPoint) this.hoverPending = true;
       }
       this.sendMouse(e, 'mouse_up', button);
-      this.suppressClick = press.dragging;
-      this.suppressDblClick = press.dragging;
+      this.suppressClick = this.suppressDblClick = press.dragging || !!press.chorded;
+      if (button === 'right' && !this.suppressClick && e.target === this.canvas) {
+        this.sendClick(e, 'right');
+      }
       this.mousePress = null;
       this.clearDragPreview();
     });
@@ -3554,7 +3724,7 @@ class Game extends InGameShellController {
       if (e.key === 'Escape' && !isCompositionKey(e)) this.cancelMousePress();
     }, true);
     window.addEventListener('contextmenu', () => {
-      if (this.mousePress?.button === 'left') this.cancelMousePress();
+      if (this.mousePress?.button === 'left' && !this.mousePress.both) this.cancelMousePress();
     }, true);
     this.canvas.addEventListener('click', (e) => {
       if (this.suppressClick) { this.suppressClick = false; return; }
@@ -3566,11 +3736,7 @@ class Game extends InGameShellController {
     });
     this.canvas.addEventListener('contextmenu', (e) => {
       e.preventDefault();
-      if (!popupPress) {
-        if (wantsMenu(e)) requestMenu(e);
-        else if (this.suppressClick) this.suppressClick = false;
-        else this.sendClick(e, 'right');
-      }
+      if (!popupPress && wantsMenu(e)) requestMenu(e);
       popupPress = false;
     });
     this.canvas.addEventListener('auxclick', (e) => {
@@ -3939,7 +4105,7 @@ class Game extends InGameShellController {
     if (movement && !document.hidden) {
       const at = performance.now();
       movement.hold(at, this.input?.movementDirection ?? 0, this.view);
-      movement.callback(at, !allowed, stamp);
+      movement.callback(at, !allowed, stamp, this.settings.quality.fpsLimit);
     }
     if (!allowed) {
       this.frameDecision = 'paced';
@@ -3971,7 +4137,10 @@ class Game extends InGameShellController {
     this.priorPick = undefined;
     this.painted = true;
     this.frameNow = now;
+    const profiling = movement?.timingFrame && !document.hidden;
+    const setupAt = profiling ? performance.now() : 0;
     this.sampleCamera(now);
+    const sampledAt = profiling ? performance.now() : 0;
     const flicksChanged = this.updateFlicks(now, animNow);
     const edgeEyeId = v.eyeId ?? v.mobId;
     const edgeEyeGlide = edgeEyeId !== undefined ? this.glides.get(edgeEyeId) : undefined;
@@ -3984,6 +4153,8 @@ class Game extends InGameShellController {
     const maxLive = this.particleMaxLive(v);
     const worldCamX = v.cx * TILE - this.cameraOffset[0];
     const worldCamY = v.cy * TILE - this.cameraOffset[1];
+    const flicksAt = profiling ? performance.now() : 0;
+    let layoutMs = 0;
     let didLayout = false;
     let preAdvancedEmitters: Set<ParticleEmitter> | undefined;
     if (this.layoutDirty) {
@@ -4001,7 +4172,9 @@ class Game extends InGameShellController {
           preAdvancedEmitters.add(emitter);
         }
       }
+      const start = profiling ? performance.now() : 0;
       this.ensureLayout(now);
+      if (profiling) layoutMs += performance.now() - start;
       didLayout = true;
     }
     let particleLayout = false;
@@ -4033,15 +4206,21 @@ class Game extends InGameShellController {
       if (updated && particleRevision === undefined) particleRevision = ++this.animationRevision;
     }
     if (particleRevision !== undefined) this.lastPipelineOps = null;
+    const particlesAt = profiling ? performance.now() : 0;
+    const initialLayoutMs = layoutMs;
     if (particleLayout || (!didLayout && (flicksChanged || edgeExpired || this.glideSideDepthChanged(v, now) ||
         animationChanged && (this.lastAnimationSample ?? -Infinity) < this.structuralAnimationEnd))) {
+      const start = profiling ? performance.now() : 0;
       this.layout(v, now);
+      if (profiling) layoutMs += performance.now() - start;
       didLayout = true;
     } else if (!didLayout && animationChanged) {
       this.updateAnimations(wt);
     }
+    const animationsAt = profiling ? performance.now() : 0;
     const subMapsAnimChanged = animationChanged || (didLayout && wt !== null && wt < this.animEnd);
     if (this.subMaps.size) this.drawSubMaps(now, subMapsAnimChanged);
+    const submapsAt = profiling ? performance.now() : 0;
     // Sub-pixel relay presentation shifts the entire game plate in physical pixels.
     // Only enable it for detached observers (when the followed eye sprite is not drawn
     // inside the world plate), because the followed player sprite is rasterized onto the
@@ -4079,6 +4258,11 @@ class Game extends InGameShellController {
     // Both renderers can keep the last pixels until a view, resource,
     // animated DMI frame or maptext changes.
     const timing: SlowFrameStages | undefined = movement?.timingFrame && cameraAt !== undefined ? {
+      setupMs: setupAt - drawStart, cameraMs: sampledAt - setupAt,
+      flicksMs: flicksAt - sampledAt, layoutMs,
+      particlesMs: particlesAt - flicksAt - initialLayoutMs,
+      animationsMs: animationsAt - particlesAt - (layoutMs - initialLayoutMs),
+      submapsMs: submapsAt - animationsAt, motionMs: cameraAt - submapsAt,
       beforeCameraMs: cameraAt - drawStart, assetsMs: 0, hoverMs: 0,
       gpuPipelineMs: 0, gpuGraphMs: 0, gpuPresentMs: 0, canvasMs: 0, maptextMs: 0,
     } : undefined;

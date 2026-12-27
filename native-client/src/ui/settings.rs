@@ -101,7 +101,7 @@ impl SettingsDrawerState {
         audio_mixer: &mut AudioMixerConfig,
         prefer_binary_view: &mut bool,
         developer_mode: &mut bool,
-        theme_mode: &mut crate::config::ThemeMode,
+        _theme_mode: &mut crate::config::ThemeMode,
         ui_scale: &mut f32,
         gpu_info: &GpuBackendInfo,
         telemetry: &RenderTelemetry,
@@ -171,36 +171,8 @@ impl SettingsDrawerState {
                             .id_salt("dmrun_settings_scroll")
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
-                                use crate::config::ThemeMode;
                                 // ── Section 1: Appearance ──
                                 section_card(ui, cur_locale.tr("外观与语言", "Appearance"), |ui| {
-                                    ui.horizontal_wrapped(|ui| {
-                                        for (mode, label, tip_zh, tip_en) in [
-                                            (
-                                                ThemeMode::System,
-                                                cur_locale.tr("跟随系统", "System"),
-                                                "自动跟随操作系统的深色或浅色外观。",
-                                                "Automatically follow your OS light or dark appearance.",
-                                            ),
-                                            (
-                                                ThemeMode::Light,
-                                                cur_locale.tr("浅色", "Light"),
-                                                "使用明亮温和的浅色界面主题。",
-                                                "Use the warm parchment light theme.",
-                                            ),
-                                            (
-                                                ThemeMode::Dark,
-                                                cur_locale.tr("深色", "Dark"),
-                                                "使用低眩光的深色界面主题。",
-                                                "Use the low-glare dark slate theme.",
-                                            ),
-                                        ] {
-                                            changed |= ui
-                                                .selectable_value(theme_mode, mode, label)
-                                                .on_hover_text(cur_locale.tr(tip_zh, tip_en))
-                                                .changed();
-                                        }
-                                    });
                                     ui.horizontal(|ui| {
                                         ui.label(cur_locale.tr("界面缩放", "UI Scale")).on_hover_text(
                                             cur_locale.tr(
@@ -454,15 +426,6 @@ impl SettingsDrawerState {
                                             locale.tr(
                                                 "拖动可交互物品、角色或界面槽位时在指针旁显示半透明虚影预览。",
                                                 "Show a translucent sprite preview under the cursor when dragging draggable items, mobs, or HUD slots.",
-                                            ),
-                                        );
-                                        changed |= settings_checkbox(
-                                            ui,
-                                            &mut render_settings.fog_of_war,
-                                            locale.tr("柔和射线光影", "Soft Ray Shadows"),
-                                            locale.tr(
-                                                "基于 GPU 2D DDA 射线步进计算墙体与障碍物后的柔和视野遮挡与战争迷雾效果。",
-                                                "Compute soft line-of-sight shadows and fog of war behind walls using GPU 2D DDA raymarching.",
                                             ),
                                         );
                                         changed |= settings_checkbox(
@@ -1126,7 +1089,7 @@ mod tests {
 }
 
 fn visual_controls(ui: &mut egui::Ui, locale: UiLocale, render: &mut RenderSettings) -> bool {
-    use crate::render::{AntiAliasing, Bloom, MapScalingMode, Tonemap};
+    use crate::render::{AntiAliasing, Bloom, Tonemap};
     fn choices<T: PartialEq>(
         ui: &mut egui::Ui,
         name: &str,
@@ -1161,17 +1124,6 @@ fn visual_controls(ui: &mut egui::Ui, locale: UiLocale, render: &mut RenderSetti
         ],
     );
     ui.collapsing(locale.tr("高级图像设置", "Advanced graphics"), |ui| {
-        changed |= choices(
-            ui,
-            locale.tr("地图缩放", "Map scaling"),
-            &mut render.scaling_mode,
-            [
-                (MapScalingMode::Fit, locale.tr("适应", "Fit")),
-                (MapScalingMode::Integer, locale.tr("整数", "Integer")),
-                (MapScalingMode::Pixel, locale.tr("像素", "Pixel")),
-                (MapScalingMode::Stretch, locale.tr("拉伸", "Stretch")),
-            ],
-        );
         changed |= choices(
             ui,
             locale.tr("HDR 泛光", "Bloom"),

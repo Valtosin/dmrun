@@ -1098,7 +1098,12 @@ fn upscale(in: QuadOut) -> vec4<f32> {
 }
 
 @fragment
-fn fs_present_stage(in: QuadOut) -> @location(0) vec4<f32> {
+fn fs_present_stage(input: QuadOut) -> @location(0) vec4<f32> {
+    var in = input;
+    in.uv.x = 0.5 + (input.uv.x - 0.5) * post.p1.z;
+    if (in.uv.x < 0.0 || in.uv.x > 1.0) {
+        return vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    }
     var c = upscale(in);
     let strength = post.p1.x;
     if (post.p0.z > 2.5 || strength > 0.0) {

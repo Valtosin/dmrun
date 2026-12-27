@@ -25,6 +25,14 @@ function displacement(after: number, before: number | undefined) {
 }
 
 export interface SlowFrameStages {
+  setupMs?: number;
+  cameraMs?: number;
+  flicksMs?: number;
+  particlesMs?: number;
+  layoutMs?: number;
+  animationsMs?: number;
+  submapsMs?: number;
+  motionMs?: number;
   beforeCameraMs: number;
   assetsMs: number;
   hoverMs: number;
@@ -128,6 +136,18 @@ export class MovementTelemetry {
   private pacedCallbacks = 0;
   private submissions = 0;
 
+  // Session totals are local to the download. Keep the upload schema stable.
+  private readonly renderSummary = {
+    callbacks: 0, submitted: 0, paced: 0, backpressure: 0,
+    skipped: 0, slowFrames: 0, maxCallbackGapMs: 0,
+    fpsLimit: undefined as string | undefined,
+    gapsOver50Ms: 0, gapsOver50MsAfterBackpressure: 0,
+    worstGap: undefined as { frame: number; rafDeltaMs: number; callbackLagMs: number; afterBackpressure: boolean } | undefined,
+    worstFrame: undefined as Record<string, number> | undefined,
+  };
+  private previousCallback?: number;
+  private backpressureFrame = -1;
+
   readonly trace = new MovementTrace<TraceEntry>();
   private segment = 0;
   private frame = 0;
@@ -153,6 +173,21 @@ export class MovementTelemetry {
   slowFrame(now: number, backend: 'canvas' | 'webgl' | 'webgpu', totalMs: number,
     afterCameraMs: number, stages: SlowFrameStages) {
     if (!this.direction || totalMs < 24) return;
+    const summary = this.renderSummary;
+    summary.slowFrames++;
+    if (totalMs > (summary.worstFrame?.totalMs ?? 0)) {
+      const ms = (n = 0) => Math.round(n * 100) / 100;
+      summary.worstFrame = {
+        frame: this.frame, totalMs: ms(totalMs),
+        setupMs: ms(stages.setupMs), cameraMs: ms(stages.cameraMs),
+        flicksMs: ms(stages.flicksMs), particlesMs: ms(stages.particlesMs),
+        layoutMs: ms(stages.layoutMs), animationsMs: ms(stages.animationsMs),
+        submapsMs: ms(stages.submapsMs), motionMs: ms(stages.motionMs),
+        assetsMs: ms(stages.assetsMs), hoverMs: ms(stages.hoverMs),
+        gpuPipelineMs: ms(stages.gpuPipelineMs), canvasMs: ms(stages.canvasMs),
+        maptextMs: ms(stages.maptextMs),
+      };
+    }
     this.record(now, {
       type: 'slow-frame', frame: this.frame, backend, totalMs, afterCameraMs,
       beforeCameraMs: stages.beforeCameraMs, assetsMs: stages.assetsMs, hoverMs: stages.hoverMs,
@@ -177,7 +212,8 @@ export class MovementTelemetry {
   exportTrace(now: number) {
     const renderer = this.actualRenderer?.();
     return this.trace.download(this.elapsed(now),
-      renderer === 'canvas' || renderer === 'webgl' || renderer === 'webgpu' ? renderer : undefined);
+      renderer === 'canvas' || renderer === 'webgl' || renderer === 'webgpu' ? renderer : undefined,
+      this.renderSummary);
   }
 
   socketCallback(now: number, compressed: boolean) {
@@ -236,13 +272,19 @@ export class MovementTelemetry {
   }
 
   skipSubmit(now: number, reason: MovementFrameDecision) {
-    if (this.direction) this.record(now, { type: 'no-submit', frame: this.frame, reason });
+    if (!this.direction) return;
+    if (reason === 'backpressure') {
+      this.renderSummary.backpressure++;
+      this.backpressureFrame = this.frame;
+    } else this.renderSummary.skipped++;
+    this.record(now, { type: 'no-submit', frame: this.frame, reason });
   }
 
   hold(now: number, direction: number, view?: MotionView | null) {
     if (direction === this.direction) return;
     if (!direction) this.record(now, { type: 'hold', direction: 0 });
     this.direction = direction;
+    this.previousCallback = undefined;
     if (!direction) {
       if (!this.start) return;
       this.end = now;
@@ -264,10 +306,32 @@ export class MovementTelemetry {
     this.cameraX = this.cameraY = this.lastPositionWt = this.positionWorldGap = undefined;
   }
 
-  callback(now: number, paced: boolean, rafAt = now) {
+  callback(now: number, paced: boolean, rafAt = now, fpsLimit?: string) {
+    const previousRaf = this.lastRaf;
     this.lastRaf = rafAt;
     this.record(now, { type: 'callback', frame: ++this.frame, paced });
     if (!this.direction) return;
+    const summary = this.renderSummary;
+    summary.callbacks++;
+    if (fpsLimit) summary.fpsLimit = summary.fpsLimit && summary.fpsLimit !== fpsLimit ? 'mixed' : fpsLimit;
+    if (paced) summary.paced++;
+    if (this.previousCallback !== undefined) {
+      const gap = Math.round((now - this.previousCallback) * 100) / 100;
+      const afterBackpressure = this.backpressureFrame === this.frame - 1;
+      if (gap > 50) {
+        summary.gapsOver50Ms++;
+        if (afterBackpressure) summary.gapsOver50MsAfterBackpressure++;
+      }
+      if (gap > summary.maxCallbackGapMs) {
+        summary.maxCallbackGapMs = gap;
+        summary.worstGap = {
+          frame: this.frame, afterBackpressure,
+          rafDeltaMs: Math.round((rafAt - (previousRaf ?? rafAt)) * 100) / 100,
+          callbackLagMs: Math.round((now - rafAt) * 100) / 100,
+        };
+      }
+    }
+    this.previousCallback = now;
     this.watchCallbacks++;
     if (paced) this.pacedCallbacks++;
   }
@@ -334,6 +398,7 @@ export class MovementTelemetry {
   submit(now: number, x: number, y: number) {
     if (!this.direction) return;
     this.submissions++;
+    this.renderSummary.submitted++;
     const beforeX = this.cameraX, beforeY = this.cameraY;
     this.cameraX = x;
     this.cameraY = y;

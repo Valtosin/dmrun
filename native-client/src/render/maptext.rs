@@ -194,6 +194,7 @@ static COVERAGE: std::sync::LazyLock<[f32; 256]> =
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct CacheKey {
+    floating: bool,
     html_hash: u64,
     html_len: usize,
     w_px: u32,
@@ -698,6 +699,19 @@ impl MaptextEngine {
         logical_h: f32,
         dpr: f32,
     ) -> Option<Arc<RasterizedMaptext>> {
+        let floating = html.contains("center katanafont")
+            || (logical_w == 96. && html.contains("VCR OSD Mono"));
+        self.rasterize_label(html, logical_w, logical_h, dpr, floating)
+    }
+
+    pub(super) fn rasterize_label(
+        &mut self,
+        html: &str,
+        logical_w: f32,
+        logical_h: f32,
+        dpr: f32,
+        floating: bool,
+    ) -> Option<Arc<RasterizedMaptext>> {
         if html.trim().is_empty() {
             return None;
         }
@@ -709,6 +723,7 @@ impl MaptextEngine {
         // font_rev also advances on CSS or default style changes. Preserve fractional
         // layout sizes and the exact DPR rounding boundary for outline/pixel fonts.
         let key = CacheKey {
+            floating,
             html_hash,
             html_len: html.len(),
             w_px: lw.to_bits(),
@@ -726,7 +741,30 @@ impl MaptextEngine {
         {
             self.parse_count += 1;
         }
-        let parsed = parse_maptext_html_with_classes(html, &self.base_style, &self.skin_classes);
+        let mut parsed = parse_maptext_html_with_classes(html, &self.base_style, &self.skin_classes);
+        let combat = html.contains("VCR OSD Mono") && logical_w == 96.;
+        // Preserve the alignment and pixel metrics of fixed-width station displays.
+        let ordinary = self.skin_classes.contains_key("katanafont") && !html.contains("Small Fonts");
+        if floating || ordinary {
+            if floating {
+                parsed.halign = MaptextHAlign::Center;
+            }
+            parsed.outline_px = 1;
+            parsed.outline_color = [0, 0, 0, 255];
+            for run in &mut parsed.runs {
+                run.style.font_family = None;
+                run.style.font_families.clear();
+                run.style.font_size = if !floating {
+                    run.style.font_size.max(9.)
+                } else if combat {
+                    11.
+                } else {
+                    9.
+                };
+                run.style.line_height_mult = Some(1.15);
+                run.style.bold = true;
+            }
+        }
         if parsed.runs.iter().all(|r| r.text.is_empty()) {
             return None;
         }
@@ -1192,7 +1230,7 @@ impl MaptextEngine {
             logical_offset_x,
             logical_offset_y,
             rgba,
-        ) = if full_pixels > MAPTEXT_CROP_PIXEL_THRESHOLD && dirty_max_x >= dirty_min_x {
+        ) = if (floating || full_pixels > MAPTEXT_CROP_PIXEL_THRESHOLD) && dirty_max_x >= dirty_min_x {
             let cx0 = (dirty_min_x - pad).clamp(0, w_px as i32 - 1) as u32;
             let cy0 = (dirty_min_y - pad).clamp(0, h_px as i32 - 1) as u32;
             let cx1 = ((dirty_max_x + pad + 1).clamp(1, w_px as i32) as u32).max(cx0 + 1);
@@ -1232,7 +1270,7 @@ impl MaptextEngine {
         };
 
         let atlas_key = format!(
-            "__mt__:{:016x}:{}:{}:{}:{}",
+            "__mt__:{floating}:{:016x}:{}:{}:{}:{}",
             html_hash, out_w, out_h, self.font_rev, scale_milli
         );
         let entry_bytes = rgba.len();
@@ -2143,7 +2181,8 @@ fn parse_dm_text_outline(val: &str, style: &mut MaptextStyle) {
 }
 
 fn parse_css_font_size(val: &str, parent_px: f32) -> Option<f32> {
-    let low = val.trim().to_ascii_lowercase();
+    let value = val.trim().to_ascii_lowercase();
+    let low = value.trim_end_matches("!important").trim_end();
     if let Some(s) = low.strip_suffix("px") {
         return s.trim().parse::<f32>().ok().filter(|v| v.is_finite() && *v > 0.0);
     }
@@ -3508,6 +3547,30 @@ mod tests {
         e.rasterize("xyz", 100., 32., 1.).unwrap();
         assert_eq!(e.fonts.len(), 2);
     }
+    #[test]
+    fn aleph_runechat_keeps_balloon_and_object_rasters_separate() {
+        let mut engine = MaptextEngine::new();
+        engine.set_skin_maptext_style(".katanafont { font-size: 7px } .maptext { font-size: 6px }");
+        let html = "<span class='maptext'>Нет патронов</span>";
+        assert_eq!(parse_css_font_size("16px !important", 7.), Some(16.));
+        let object = engine.rasterize_label(html, 200., 32., 2., false).unwrap();
+        let balloon = engine.rasterize_label(html, 200., 32., 2., true).unwrap();
+        assert_ne!(object.atlas_key, balloon.atlas_key);
+        assert!(balloon.width < object.width);
+        assert!(!object.pixelated && !balloon.pixelated);
+        assert_eq!(engine.parse_count, 2);
+    }
+
+    #[test]
+    fn aleph_runechat_rasterizes_cyrillic_at_display_density() {
+        let mut engine = MaptextEngine::new();
+        let html = "<span class='maptext'><span class='center katanafont '>Проверка речи</span></span>";
+        let raster = engine.rasterize(html, 112., 32., 2.).unwrap();
+        assert!(!raster.pixelated);
+        assert!(raster.rgba.chunks_exact(4).any(|p| p[0] > 128 && p[3] > 128));
+        assert!(raster.rgba.chunks_exact(4).any(|p| p[0] < 32 && p[3] > 128));
+    }
+
     #[test]
     fn rasterize_produces_visible_outlined_pixels_and_hits_cache() {
         let mut engine = MaptextEngine::new();

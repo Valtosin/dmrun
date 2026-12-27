@@ -1905,6 +1905,7 @@ pub struct DmrunApp {
     session_wake_queued: Arc<AtomicBool>,
     bg_wake_queued: Arc<AtomicBool>,
     stage_rect: Option<StageRectInfo>,
+    hud_anchors: Vec<(usize, Arc<str>)>,
     stage_pointer: StagePointerState,
     has_custom_map_cursor: bool,
     hit_test_cache: HitTestCache,
@@ -2218,6 +2219,7 @@ impl DmrunApp {
             session_wake_queued: Arc::new(AtomicBool::new(false)),
             bg_wake_queued: Arc::new(AtomicBool::new(false)),
             stage_rect: None,
+            hud_anchors: Vec::new(),
             stage_pointer: StagePointerState::default(),
             has_custom_map_cursor: false,
             hit_test_cache: HitTestCache::new(),
@@ -5816,7 +5818,16 @@ impl DmrunApp {
                     self.audio.set_acoustic_view(Arc::clone(&view));
                     self.settings_drawer
                         .set_acoustic_telemetry(self.audio.acoustic_telemetry());
+                    self.hud_anchors.clear();
+                    for (i, row) in view.screen.iter().enumerate() {
+                        if row.app.p == Some(40) && row.screen_loc.starts_with("LEFT")
+                            && (row.screen_loc.contains(",BOTTOM") || row.screen_loc.contains(",TOP"))
+                        {
+                            self.hud_anchors.push((i, Arc::clone(&row.screen_loc)));
+                        }
+                    }
                     self.current_view = Some(view);
+                    self.place_aleph_hud();
                     self.view_rev = self.view_rev.wrapping_add(1);
                     if self.had_submaps || has_submap_colon {
                         self.submaps_dirty = true;
@@ -5906,6 +5917,10 @@ impl DmrunApp {
                         self.webview.apply_winset(&control, &params);
                     }
                     self.workspace.handle_winset(&control, &params);
+                    if control == "map" && self.place_aleph_hud() {
+                        self.view_rev = self.view_rev.wrapping_add(1);
+                        self.next_redraw_at = None;
+                    }
                     self.pending_viewport_config = Some(self.effective_viewport_config());
                     if let Some(css) = self.workspace.map_text_style() {
                         self.pending_skin_maptext_style = Some(css);
@@ -6223,6 +6238,7 @@ impl DmrunApp {
         }
         if let Some(cfg) = self.pending_viewport_config.take() {
             compositor.set_viewport_config(cfg);
+            compositor.speech_bounds = self.aleph_hud_bounds();
         }
         compositor.set_map_format(self.map_format);
         if self.pending_invalidate_all {
@@ -6464,6 +6480,9 @@ impl DmrunApp {
                         phys_w,
                         phys_h,
                     });
+                    if self.place_aleph_hud() {
+                        self.view_rev = self.view_rev.wrapping_add(1);
+                    }
                     self.swapchain_dirty = true;
                     self.static_present_count = 0;
                     self.next_redraw_at = None;
@@ -7088,6 +7107,59 @@ impl DmrunApp {
         }
     }
 
+    fn aleph_hud_bounds(&self) -> [f32; 2] {
+        let anchor = |prop| self.workspace.skin_prop("map", prop)
+            .and_then(|v| v.split(',').next()?.trim().parse::<f32>().ok());
+        match (anchor("anchor1"), anchor("anchor2")) {
+            (Some(l), Some(r)) if l >= 0. && r > l && r <= 100. => [l / 100., r / 100.],
+            _ => [0., 1.],
+        }
+    }
+
+    // Place screen objects before both rendering and hit testing.
+    fn place_aleph_hud(&mut self) -> bool {
+        let bounds = self.aleph_hud_bounds();
+        let (Some(stage), Some(view)) = (self.stage_rect, self.current_view.as_mut()) else {
+            return false;
+        };
+        let tile = TILE_LOGICAL.get();
+        let width = (view.rx * 2 + 1) as f32 * tile;
+        let height = (view.ry * 2 + 1) as f32 * tile;
+        let inset = ((width - height * stage.phys_w as f32 / stage.phys_h.max(1) as f32)
+            * 0.5).max(0.).ceil() as i32;
+        let mut changed = false;
+        let span = height * stage.phys_w as f32 / stage.phys_h.max(1) as f32;
+        let [left, right] = bounds.map(|p| (width * 0.5 + span * (p - 0.5)).clamp(0., width));
+        let columns = ((right.floor() - left.ceil() - 7.) / tile).floor().clamp(1., 16.) as i32;
+        for &(i, ref anchor) in &self.hud_anchors {
+            let item = &view.screen[i];
+            let positions = crate::scene::parse_screen_positions(anchor, view.rx * 2 + 1, view.ry * 2 + 1);
+            let [[x, y]] = positions.as_slice() else { continue };
+            let action = matches!(item.app.s.as_deref(),
+                Some("jumptomob" | "orbit" | "reenter_corpse" | "teleport" | "talk_wheel" | "spawners" | "pai"));
+            let y = y.round() as i32 + if action { (tile / 2.) as i32 } else { 0 };
+            let mut x = inset + x.round() as i32;
+            let mut y = y;
+            if bounds[0] > 0. {
+                if let Some((col, row)) = anchor.strip_prefix("LEFT+")
+                    .and_then(|s| s.strip_suffix(":-4"))
+                    .and_then(|s| s.split_once(":7,TOP-"))
+                    .and_then(|(c, r)| Some((c.parse::<i32>().ok()?, r.parse::<i32>().ok()?)))
+                {
+                    let slot = row.saturating_mul(16).saturating_add(col);
+                    x = left.ceil() as i32 + 7 + slot % columns * tile as i32;
+                    y = (height - 4. - (slot / columns + 1) as f32 * tile) as i32;
+                }
+            }
+            let loc = format!("LEFT:{x},BOTTOM:{y}");
+            if item.screen_loc.as_ref() != loc {
+                Arc::make_mut(view).screen[i].screen_loc = loc.into();
+                changed = true;
+            }
+        }
+        changed
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn handle_stage_pointer_with_anim(
         &mut self,
@@ -7128,6 +7200,8 @@ impl DmrunApp {
         let phys_cursor_x = (x * stage.dpr) as f32;
         let phys_cursor_y = (y * stage.dpr) as f32;
         let rel_x = (phys_cursor_x - px as f32) / (pw.max(1) as f32);
+        let span = crate::scene::camera::aleph_map_span(pw, ph, [lw, lh], &cfg);
+        let rel_x = 0.5 + (rel_x - 0.5) * span;
         let rel_y = ((py + ph) as f32 - phys_cursor_y) / (ph.max(1) as f32);
         let inside = (0.0..=1.0).contains(&rel_x) && (0.0..=1.0).contains(&rel_y);
         let point = LogicalVec2::new(rel_x.clamp(0.0, 1.0) * lw, rel_y.clamp(0.0, 1.0) * lh);

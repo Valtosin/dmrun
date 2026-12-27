@@ -206,3 +206,17 @@ test('redundant identical cursor CSS updates are skipped to avoid unnecessary DO
   await cursor.set(null);
   assert.deepEqual(applied, ['auto', 'url("/aim.dmi.png") 0 0, auto', 'auto']);
 });
+
+test('Aleph examine cursor anchors the arrow tip unless overridden', async () => {
+  const icon = 'icons/effects/mouse_pointers/examine_pointer.dmi';
+  let css;
+  const cursor = new MapCursor(value => { css = value; }, {
+    load: async path => cursorFrame(path),
+  });
+  await cursor.set(icon);
+  assert.equal(css, `url("/${icon}.png") 17 16, auto`);
+  await cursor.set({ icon, hotspotX: 0, hotspotY: 3 });
+  assert.equal(css, `url("/${icon}.png") 0 3, auto`);
+  await cursor.set('other.dmi');
+  assert.equal(css, 'url("/other.dmi.png") 0 0, auto');
+});

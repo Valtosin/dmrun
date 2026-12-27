@@ -322,6 +322,39 @@ export async function loadFonts(paths: string[], url: (p: string) => string, onR
   }));
 }
 
+// SAY and BALLOON planes repeat at each lower z level (Aleph PLANE_RANGE).
+export function isChatPlane(plane: number): boolean {
+  const base = (plane % 210 + 210) % 210;
+  return plane <= 31 && (base === 30 || base === 31);
+}
+
+// Shared by the DOM measurement probe, Canvas and SVG fallback. Keep #out
+// independent and leave explicit sizes on fixed-width station displays alone.
+export const labelCss = `
+#maptext .mt, #maptext .mt .maptext, #maptext .mt .katanafont {
+  font-size: 9px;
+  line-height: 1.15;
+  font-weight: bold;
+  text-shadow: -1px 0 #000, 1px 0 #000, 0 -1px #000, 0 1px #000;
+}
+#maptext .mt, #maptext .mt * {
+  font-family: Arial, sans-serif !important;
+}
+#maptext .mt [style*="Small Fonts" i] {
+  font-family: "Small Fonts", monospace !important;
+  font-weight: normal;
+}`;
+
+export function labelMarkup(html: string): string {
+  const expanded = expandInlineFontShorthand(html);
+  return expanded.replace(/(\bstyle\s*=\s*)(["'])(.*?)\2/gi,
+    (_, prefix, quote, css: string) => {
+      const style = css.replace(/(\bfont-size\s*:\s*)([\d.]+)px(?:\s*!important)?/gi,
+        (_, prop, size) => prop + Math.max(9, Number(size)) + 'px');
+      return prefix + quote + style + quote;
+    });
+}
+
 /** Scope selectors to the relevant output element and collect the classes they use. */
 export function maptextStyle(css: string, scope: string, classes?: Set<string>): string {
   return css.replace(/\/\*[\s\S]*?\*\//g, '').split('}').map((rule) => {
@@ -352,7 +385,45 @@ export function skinFontFaces(css: string): Array<{ family: string; file: string
   return faces;
 }
 
+/** Screen-space speech with a six-pixel margin inside the visible HUD edges. */
+export function speechBox(center: number, width: number, left: number, right: number): [number, number] {
+  const w = Math.min(Math.max(0, right - left - 12), Math.max(168, Math.round(width)));
+  return [Math.max(left + 6, Math.min(center - w / 2, right - w - 6)), w];
+}
+
+interface SpeechRect { left: number; right: number; bottom: number; height: number }
+
+/** Place the lowest speech first. Prefer moving older lines up, and use
+ * free room below the stack if the speaker is at the top edge. */
+export function stackSpeech(rects: SpeechRect[], height: number): number[] {
+  const tops = new Array<number>(rects.length);
+  const placed: number[] = [];
+  const order = rects.map((_, i) => i).sort((a, b) => rects[b].bottom - rects[a].bottom || b - a);
+  for (const i of order) {
+    const box = rects[i];
+    let top = Math.max(4, box.bottom - box.height);
+    let fallback = 4;
+    for (const j of placed) {
+      const other = rects[j];
+      if (other.right + 3 <= box.left || box.right + 3 <= other.left) continue;
+      const below = tops[j] + other.height + 4;
+      fallback = Math.max(fallback, below);
+      if (top < below) top = Math.min(top, tops[j] - box.height - 4);
+    }
+    if (top < 4) top = fallback;
+    if (top + box.height > height - 4) {
+      tops[i] = -box.height - 4;
+      continue;
+    }
+    tops[i] = top;
+    const at = placed.findIndex(j => tops[j] < top);
+    placed.splice(at < 0 ? placed.length : at, 0, i);
+  }
+  return tops;
+}
+
 export interface MaptextItem {
+  kind?: 'say' | 'combat' | 'feed' | 'timer';
   key: string;
   html: string;
   /** Box in canvas pixels: left, top, width, height. */
@@ -683,6 +754,54 @@ function parseTextShadows(raw: string): TextShadowSpec[] | null {
 
 const graphemes = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
 
+// Keep the full label in layout. Moving a highlight changes only paint,
+// so wraps, icon positions and collision bounds stay fixed while typing.
+const typingHighlight = 'aleph-untyped';
+const typingStepMs = 40;
+const maxTypingMs = 1600;
+
+export function typingOffsets(text: string): number[] {
+  return graphemes
+    ? Array.from(graphemes.segment(text), part => part.index)
+    : Array.from(text.matchAll(/./gsu), part => part.index);
+}
+
+function revealSpeech(el: HTMLElement): () => void {
+  if (typeof Highlight === 'undefined' || !CSS.highlights
+    || matchMedia('(prefers-reduced-motion: reduce)').matches) return () => {};
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  const chars: Array<[Node, number]> = [];
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    for (const offset of typingOffsets(node.nodeValue ?? '')) {
+      chars.push([node, offset]);
+    }
+  }
+  if (chars.length < 2) return () => {};
+  const hidden = CSS.highlights.get(typingHighlight) ?? new Highlight();
+  if (!CSS.highlights.has(typingHighlight)) CSS.highlights.set(typingHighlight, hidden);
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  range.setStart(...chars[1]);
+  hidden.add(range);
+  el.dataset.typing = '';
+  const start = performance.now();
+  const duration = Math.min(maxTypingMs, chars.length * typingStepMs);
+  const stop = () => {
+    clearInterval(timer);
+    delete el.dataset.typing;
+    hidden.delete(range);
+    if (!hidden.size && CSS.highlights.get(typingHighlight) === hidden) {
+      CSS.highlights.delete(typingHighlight);
+    }
+  };
+  const timer = setInterval(() => {
+    const index = 1 + Math.floor((performance.now() - start) * chars.length / duration);
+    if (!el.isConnected || index >= chars.length) stop();
+    else range.setStart(...chars[index]);
+  }, typingStepMs);
+  return stop;
+}
+
 function collectVisualSegments(
   node: Text,
   preserveWs: boolean,
@@ -828,7 +947,7 @@ export class MaptextLayer {
         entry.fonts = fontRevision;
         entry.pixelated = undefined;
         entry.painted = undefined;
-        entry.el.replaceChildren(this.sanitize(expandInlineFontShorthand(it.html)));
+        entry.el.replaceChildren(this.sanitize(labelMarkup(it.html)));
         entry.html = it.html;
         entry.el.style.textAlign = '';
         changed.push(it);
@@ -882,7 +1001,7 @@ export class MaptextLayer {
           }
         }
       } else if (entry.painted) {
-        entry.el.replaceChildren(this.sanitize(expandInlineFontShorthand(it.html)));
+        entry.el.replaceChildren(this.sanitize(labelMarkup(it.html)));
         entry.painted = undefined;
       }
     }
@@ -892,6 +1011,71 @@ export class MaptextLayer {
         this.items.delete(key);
       }
     }
+  }
+
+  // Keep the text layout independent of per-frame camera motion and alpha.
+  private labels = new Map<string, {
+    el: HTMLDivElement; html: string; width: number; size: number;
+    measuredWidth: number; measuredHeight: number; stopTyping?: () => void;
+  }>();
+
+  updateSpeech(list: MaptextItem[], height: number, baseSize: number, timerSize = baseSize): void {
+    if (!list.length && !this.labels.size) return;
+    const seen = new Set<string>();
+    const floating: MaptextItem[] = [];
+    for (const it of list) {
+      seen.add(it.key);
+      const size = it.kind === 'timer' ? timerSize : baseSize;
+      let label = this.labels.get(it.key);
+      if (!label) {
+        const el = document.createElement('div');
+        this.root.append(el);
+        label = { el, html: '', width: 0, size: 0, measuredWidth: 0, measuredHeight: 0 };
+        this.labels.set(it.key, label);
+      }
+      const { el } = label;
+      if (it.html !== label.html || it.w !== label.width || size !== label.size || el.className !== 'mt ' + it.kind) {
+        el.className = 'mt ' + it.kind;
+        if (it.html !== label.html) {
+          label.stopTyping?.();
+          el.replaceChildren(this.sanitize(it.html));
+          label.stopTyping = it.kind === 'say' && it.html.includes('aleph-typed')
+            ? revealSpeech(el) : undefined;
+        }
+        el.style.width = it.w + 'px';
+        el.style.setProperty('--say-size', size + 'px');
+        Object.assign(label, { html: it.html, width: it.w, size, measuredHeight: 0 });
+      }
+      if (it.kind === 'feed' || it.kind === 'timer') {
+        el.style.transform = `translate(${it.x}px,${it.y}px)`;
+      } else {
+        floating.push(it);
+      }
+    }
+    for (const [key, label] of this.labels) {
+      if (!seen.has(key)) {
+        label.stopTyping?.();
+        label.el.remove();
+        this.labels.delete(key);
+      }
+    }
+    const rects = floating.map(it => {
+      const label = this.labels.get(it.key)!;
+      if (!label.measuredHeight) {
+        const el = label.el;
+        label.measuredHeight = Math.ceil(el.getBoundingClientRect().height);
+        label.measuredWidth = Math.min(it.w, el.firstElementChild?.getBoundingClientRect().width || it.w);
+      }
+      const left = it.x + (it.w - label.measuredWidth) / 2;
+      return { left, right: left + label.measuredWidth, height: label.measuredHeight, bottom: it.y };
+    });
+    const tops = stackSpeech(rects, height);
+    floating.forEach((it, i) => {
+      const style = this.labels.get(it.key)!.el.style;
+      const transform = `translate(${it.x}px, ${tops[i]}px)`;
+      if (style.transform !== transform) style.transform = transform;
+      if (style.opacity !== String(it.alpha)) style.opacity = String(it.alpha);
+    });
   }
 
   /** The rasterized box, or null while its image is still decoding or when it
@@ -979,7 +1163,7 @@ export class MaptextLayer {
     const probe = document.createElement('div');
     probe.className = 'mt';
     probe.style.cssText = `position:absolute;left:-100000px;top:0;width:${w}px;height:${h}px;overflow:visible;pointer-events:none;contain:layout style;`;
-    probe.replaceChildren(this.sanitize(expandInlineFontShorthand(html)));
+    probe.replaceChildren(this.sanitize(labelMarkup(html)));
     this.root.append(probe);
     return probe;
   }

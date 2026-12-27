@@ -85,6 +85,15 @@ impl Default for ViewportConfig {
     }
 }
 
+/// Horizontal texture span for an aspect-preserving, height-fitted map.
+/// The presentation shader and mouse picking must use the same span.
+pub fn aleph_map_span(width: u32, height: u32, logical: [f32; 2], cfg: &ViewportConfig) -> f32 {
+    if cfg.zoom_mode != ZoomMode::Distort {
+        return 1.0;
+    }
+    width.max(1) as f32 * logical[1].max(1.0) / (height.max(1) as f32 * logical[0].max(1.0))
+}
+
 /// Compute the physical presentation sub-rectangle `[x, y, width, height]` inside a `#stage`
 /// bounding rect `[stage_x, stage_y, stage_w, stage_h]` honoring BYOND `icon-size`, `zoom`,
 /// `zoom-mode`, `letterbox`, and optional crisp integer scaling.

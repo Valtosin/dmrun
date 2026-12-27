@@ -1550,7 +1550,7 @@ type CopyKey = keyof typeof COPY.en;
 export function defaultSettingsState(locale: Locale = 'zh-Hans'): SettingsOverlayState {
   return {
     themeMode: 'dark',
-    themeStyle: 'default',
+    themeStyle: 'flat',
     uiScale: 1.0,
     locale,
     playerName: 'Spaceman',
@@ -1562,14 +1562,14 @@ export function defaultSettingsState(locale: Locale = 'zh-Hans'): SettingsOverla
       resolutionScale: 1.0,
       smoothCamera: true,
       dragGhost: true,
-      antiAliasing: 'off', smoothLighting: false, bloom: 'off', tonemap: 'off',
+      antiAliasing: 'sharp-bilinear', smoothLighting: false, bloom: 'off', tonemap: 'off',
       sharpening: 0, hidpiMaptext: true, atmosphere: false,
       fogOfWar: true,
       radianceCascades: false,
       giIntensity: 0.7,
       vsync: true,
       maxFps: 0,
-      mapScaling: 'fit',
+      mapScaling: 'stretch',
       reducePlaneFilters: false,
       gpuPreference: 'auto',
     },
@@ -1607,7 +1607,7 @@ export function resolveEffectiveTheme(mode: ThemeMode, win: Window = window): 'd
 }
 
 export function applyThemeMode(doc: Document, mode: ThemeMode): 'dark' | 'light' {
-  const effective = resolveEffectiveTheme(mode, doc.defaultView ?? window);
+  const effective = 'dark';
   doc.documentElement.dataset.theme = effective;
   doc.documentElement.style.colorScheme = effective;
   return effective;
@@ -1622,7 +1622,7 @@ export function applyThemeStyle(doc: Document, raw: unknown): ThemeStyle {
 }
 
 export function normalizeThemeStyle(raw: unknown): ThemeStyle {
-  return raw === 'flat' ? 'flat' : 'default';
+  return 'flat';
 }
 
 /**
@@ -2146,7 +2146,7 @@ export class SettingsOverlay {
         antiAliasing: qualityValue('antiAliasing'), smoothLighting: qualityValue('smoothLighting'),
         bloom: qualityValue('bloom'), tonemap: qualityValue('tonemap'), sharpening: qualityValue('sharpening'),
         hidpiMaptext: qualityValue('hidpiMaptext'), atmosphere: qualityValue('atmosphere'),
-        fogOfWar: Boolean(rawRender.fogOfWar ?? rawRender.fog_of_war ?? (prev === defaults ? preset !== 'performance' : this.state.render.fogOfWar)),
+        fogOfWar: true,
         radianceCascades: Boolean(rawRender.gi2d ?? rawRender.radianceCascades ?? rawRender.radiance_cascades ?? (prev === defaults ? defaults.gi2d : this.state.render.radianceCascades)),
         giIntensity: qualityValue('giIntensity'),
         volumetricBeams: overrideQuality(defaults,'volumetric',rawRender.volumetricBeams ?? rawRender.volumetric_beams ??
@@ -2154,7 +2154,7 @@ export class SettingsOverlay {
         dustDensity: qualityValue('dustDensity'),
         vsync: Boolean(rawRender.vsync ?? this.state.render.vsync),
         maxFps,
-        mapScaling: normalizeMapScaling(scaling ?? this.state.render.mapScaling),
+        mapScaling: 'stretch',
         displayRefreshHz,
         reducePlaneFilters: qualityValue('reducePlaneFilters'),
         gpuPreference: (rawRender.gpuPreference ?? rawRender.gpu_preference) !== undefined
@@ -2625,48 +2625,6 @@ export class SettingsOverlay {
     card.hidden = !this.showSection('general');
     card.append(this.el('h3', 'dm-settings-card-title', this.t('appearance')));
 
-    // Theme mode segmented control (system / light / dark)
-    const themeSeg = this.el('div', 'dm-seg-group');
-    for (const [mode, key, tipKey] of [
-      ['system', 'themeSystem', 'tipThemeSystem'],
-      ['light', 'themeLight', 'tipThemeLight'],
-      ['dark', 'themeDark', 'tipThemeDark'],
-    ] as const) {
-      const btn = this.el('button', '', this.t(key));
-      btn.type = 'button';
-      btn.dataset.themeOption = mode;
-      btn.setAttribute('aria-pressed', String(this.state.themeMode === mode));
-      this.attachTooltip(btn, this.t(tipKey));
-      btn.addEventListener('click', () => {
-        this.state = { ...this.state, themeMode: mode };
-        applyThemeMode(this.doc, mode);
-        this.callbacks.onThemeChange?.(mode);
-        this.emitPatch({ themeMode: mode });
-        this.render();
-      });
-      themeSeg.append(btn);
-    }
-    card.append(themeSeg);
-
-    const styleRow = this.attachTooltip(this.el('label', 'dm-setting-row'), this.t('tipThemeStyle'));
-    styleRow.append(this.el('span', '', this.t('themeStyle')));
-    const styleSel = this.el('select', 'dm-setting-select');
-    styleSel.id = 'dm-opt-theme-style';
-    for (const [style, key] of [['default', 'styleDefault'], ['flat', 'styleFlat']] as const) {
-      const opt = this.doc.createElement('option');
-      opt.value = style;
-      opt.textContent = this.t(key);
-      if (this.state.themeStyle === style) opt.selected = true;
-      styleSel.append(opt);
-    }
-    styleSel.addEventListener('change', () => {
-      const themeStyle = applyThemeStyle(this.doc, styleSel.value);
-      this.state = { ...this.state, themeStyle };
-      this.emitPatch({ themeStyle });
-    });
-    styleRow.append(styleSel);
-    card.append(styleRow);
-
     // UI Scale
     const scaleRow = this.attachTooltip(this.el('label', 'dm-setting-row'), this.t('tipUiScale'));
     scaleRow.append(this.el('span', '', this.t('uiScale')));
@@ -2790,7 +2748,7 @@ export class SettingsOverlay {
           sharpening: q.sharpening, bloom: q.bloom, tonemap: q.tonemap, hidpiMaptext: q.hidpiMaptext,
           volumetricBeams:q.volumetric, dustDensity:q.dustDensity,
           atmosphere: q.atmosphere, radianceCascades: q.gi2d, giIntensity: q.giIntensity,
-          reducePlaneFilters: q.reducePlaneFilters, fogOfWar: !q.reducePlaneFilters,
+          reducePlaneFilters: q.reducePlaneFilters, fogOfWar: true,
         };
         this.state = { ...this.state, render: nextRender };
         this.emitPatch({ render: nextRender });
@@ -2935,35 +2893,6 @@ export class SettingsOverlay {
       this.t('tipRadianceCascades'),
     );
 
-    // Map Scaling dropdown (fit | integer | pixel | stretch -> ViewportConfig)
-    const scalingRow = this.attachTooltip(this.el('label', 'dm-setting-row'), this.t('tipMapScaling'));
-    scalingRow.append(this.el('span', '', this.t('mapScaling')));
-    const scalingSel = this.el('select', 'dm-setting-select');
-    scalingSel.id = 'dm-opt-map-scaling';
-    const currentScaling = this.state.render.mapScaling ?? 'fit';
-    for (const [mode, key] of [
-      ['fit', 'scaleFit'],
-      ['integer', 'scaleInteger'],
-      ['pixel', 'scalePixel'],
-    ] as const) {
-      const opt = this.doc.createElement('option');
-      opt.value = mode;
-      opt.textContent = this.t(key);
-      if (currentScaling === mode) opt.selected = true;
-      scalingSel.append(opt);
-    }
-    scalingSel.addEventListener('change', () => {
-      const next = normalizeMapScaling(scalingSel.value);
-      this.state = { ...this.state, render: { ...this.state.render, mapScaling: next } };
-      this.emitPatch({ render: { mapScaling: next } });
-    });
-    scalingRow.append(scalingSel);
-
-    const stretch = this.el('option', '', this.t('scaleStretch'));
-    stretch.value = 'stretch';
-    stretch.selected = currentScaling === 'stretch';
-    scalingSel.append(stretch);
-
     // GPU Preference dropdown (hybrid-graphics adapter selection, applied on restart)
     const gpuRow = this.attachTooltip(this.el('label', 'dm-setting-row'), this.t('tipGpuPreference'));
     gpuRow.append(this.el('span', '', this.t('gpuPreference')));
@@ -3051,9 +2980,7 @@ export class SettingsOverlay {
     card.append(
       renderToggle('dm-opt-smooth-cam', 'smoothCamera', 'smoothCamera', 'tipSmoothCamera'),
       renderToggle('dm-opt-drag-ghost', 'dragGhost', 'dragGhost', 'tipDragGhost'),
-      renderToggle('dm-opt-fog', 'fogOfWar', 'fogOfWar', 'tipFogOfWar'),
       renderToggle('dm-opt-reduce-filters', 'reducePlaneFilters', 'reducePlaneFilters', 'tipReducePlaneFilters'),
-      scalingRow,
       ...(this.isNative ? [gpuRow] : []),
     );
 

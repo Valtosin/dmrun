@@ -99,7 +99,7 @@ impl ServerEndpoint {
             if opts.edge_guard {
                 q.append_pair("edge", "guard");
             }
-            if opts.sight_shade {
+            {
                 q.append_pair("sight", "shade");
                 q.append_pair("sight_turf", "1");
             }

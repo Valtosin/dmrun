@@ -356,9 +356,24 @@ impl Vm {
         }
         let mut items = Vec::new();
         for target in ids {
+            const PLANE_MASTER: u32 = 128;
+            let vars = &self.obj(target).unwrap().vars;
+            let flags = vars.get_sym(sym::APPEARANCE_FLAGS).and_then(Value::as_num).unwrap_or_default() as u32;
+            if flags & PLANE_MASTER != 0 || vars.get_sym(sym::MOUSE_OPACITY).and_then(Value::as_num) == Some(0.0) {
+                continue;
+            }
+            // As in Aleph's BYOND web client, only show actions bound to
+            // this target. Personal commands stay available via hotkeys.
+            let mut seen = HashSet::default();
             let verbs: Vec<_> = menu
                 .verbs(target)
                 .into_iter()
+                .filter(|v| {
+                    (v.holder != mob || v.argument == Some(target))
+                        && !v.display.trim().is_empty()
+                        && v.name != "restart_controller"
+                        && seen.insert(v.display.clone())
+                })
                 .map(|v| {
                     json!({
                         "holder":v.holder.0, "proc":v.name, "name":v.display, "cat":v.category
@@ -368,7 +383,6 @@ impl Vm {
             if verbs.is_empty() {
                 continue;
             }
-            let vars = &self.obj(target).unwrap().vars;
             let icon = vars.get_sym(sym::ICON).map(|v| self.flat(v));
             let state = vars.get_sym(sym::ICON_STATE).map(|v| self.flat(v));
             items.push(json!({"id":target.0, "name":self.view_name(target,self.catalog_for(client)),

@@ -1206,6 +1206,7 @@ impl WgpuCompositor {
             stage_viewport: None,
             viewport_config: ViewportConfig::default(),
             last_logical_size: [480.0, 480.0],
+            speech_bounds: [0., 1.],
             last_egui_filter: None,
             fog_tex: None,
             fog_polar_tex: None,

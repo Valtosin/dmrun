@@ -280,3 +280,45 @@ assert.deepEqual(timedEvents.filter(e => e.type === 'view-applied').map(e => [e.
   [32, { seq: 2, socketMs: 11, textReadyMs: 22 }],
   [40, undefined],
 ]);
+
+// Download-only diagnostics span movement segments but exclude idle time.
+const profile = new MovementTelemetry(0);
+profile.hold(1, 2, view(0, 0));
+profile.callback(2, false);
+profile.skipSubmit(2, 'backpressure');
+profile.callback(11, true);
+profile.callback(20, false);
+profile.slowFrame(65, 'webgpu', 45, 28, {
+  ...stages, beforeCameraMs: 17, layoutMs: 15, privateValue: 'omit',
+});
+profile.submit(65, 0, 0);
+profile.hold(66, 0);
+profile.callback(200, false);
+profile.hold(400, 1, view(0, 1));
+profile.callback(401, false);
+profile.skipSubmit(401, 'between-pixels');
+const report = JSON.parse(await (await profile.exportTrace(410)).text());
+assert.equal(report.renderSummary.callbacks, 4);
+assert.equal(report.renderSummary.maxCallbackGapMs, 9);
+assert.equal(report.renderSummary.backpressure, 1);
+assert.equal(report.renderSummary.paced, 1);
+assert.equal(report.renderSummary.submitted, 1);
+assert.equal(report.renderSummary.skipped, 1);
+assert.equal(report.renderSummary.slowFrames, 1);
+assert.equal(report.renderSummary.worstFrame.layoutMs, 15);
+assert.equal(report.renderSummary.worstFrame.privateValue, undefined);
+assert.equal(report.events.find(e => e.type === 'slow-frame').layoutMs, undefined);
+
+const gaps = new MovementTelemetry(0);
+gaps.hold(1, 2, view(0, 0));
+gaps.callback(2, false, 1, 'vsync');
+gaps.skipSubmit(2, 'backpressure');
+gaps.callback(117, false, 18, 'vsync');
+gaps.callback(180, true, 179, '60');
+const summary = JSON.parse(await (await gaps.exportTrace(190)).text()).renderSummary;
+assert.equal(summary.fpsLimit, 'mixed');
+assert.equal(summary.gapsOver50Ms, 2);
+assert.equal(summary.gapsOver50MsAfterBackpressure, 1);
+assert.deepEqual(summary.worstGap, {
+  frame: 2, afterBackpressure: true, rafDeltaMs: 17, callbackLagMs: 99,
+});

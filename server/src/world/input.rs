@@ -1126,7 +1126,9 @@ impl Vm {
                 };
                 let params = Self::mouse_params(&msg);
                 let control = Self::mouse_control(&msg);
-                if kind == "mouse_down" {
+                // A chord shares the first button's drag source until the last release.
+                let buttons = msg["buttons"].as_u64().unwrap_or(0) & 3;
+                if kind == "mouse_down" && !(buttons == 3 && self.mouse_down.contains_key(&client)) {
                     self.gc_retain(&object);
                     self.gc_retain(&location);
                     self.gc_retain(&control);
@@ -1153,7 +1155,7 @@ impl Vm {
                     let name = if kind == "mouse_drag" { "MouseDrag" } else { "MouseDrop" };
                     (name, vec![src, object, src_loc, location, src_ctrl, control, Value::str(&params)])
                 } else {
-                    if kind == "mouse_up" {
+                    if kind == "mouse_up" && buttons == 0 {
                         if let Some((old_object, old_location, old_control)) = self.mouse_down.remove(&client) {
                             self.gc_release(&old_object);
                             self.gc_release(&old_location);
@@ -2279,6 +2281,11 @@ world/maxz = 1
         loc = locate(3,3,1)
     verb/self_use()
         count += 1
+    verb/examine_self(mob/M in world)
+        set name = "Осмотреть"
+        return
+    verb/restart_controller(mob/M in world)
+        return
     verb/inspect_target(obj/item/I in world)
         I.used += 8
 /obj/item
@@ -2338,7 +2345,12 @@ world/maxz = 1
             vm.handle_input(client, &json!({"t":"invoke_obj_verb","id":id.0,"proc":name}).to_string());
         };
         let read = |vm: &mut Vm, id, field| vm.get_var(&Value::Ref(id), field).unwrap().as_num().unwrap();
+        let shadow = vm.instantiate(ty).unwrap();
+        vm.set_var(&Value::Ref(shadow), "mouse_opacity", Value::Num(0.)).unwrap();
+        vm.relocate(shadow, Some(tile));
+        vm.send_views();
         let result = menu(&mut vm, item);
+        assert!(result["items"].as_array().unwrap().iter().all(|i| i["id"] != shadow.0));
         assert_eq!(result["items"][0]["id"], item.0);
         assert_eq!(result["items"][1]["id"], other.0);
         let verbs = result["items"][0]["verbs"].as_array().unwrap();
@@ -2350,7 +2362,10 @@ world/maxz = 1
         for proc in ["near","inspect_target","anywhere","no_popup","never","ordinary","in_pack","invisible_verb"] { invoke(&mut vm, item, proc); }
         assert_eq!(read(&mut vm, item, "used"), 14.);
         assert_eq!(read(&mut vm, mob, "count"), 2.);
-        assert!(menu(&mut vm, mob)["items"][0]["verbs"].as_array().unwrap().iter().any(|v| v["proc"] == "self_use"));
+        let own = menu(&mut vm, mob);
+        let verbs = own["items"][0]["verbs"].as_array().unwrap();
+        assert_eq!(verbs.len(), 1, "{verbs:?}");
+        assert_eq!(verbs[0]["proc"], "examine_self");
         invoke(&mut vm, mob, "self_use");
         assert_eq!(read(&mut vm, mob, "count"), 3.);
         vm.relocate(item, Some(*vm.grid.get(&(5,3,1)).unwrap()));
@@ -3565,6 +3580,20 @@ world/var/pre_wg = "unset"
         vm.handle_input(client, &json!({"t": "click", "id": target.0, "button": "left"}).to_string());
         assert_eq!(vm.get_var(&Value::Ref(client), "clicks_passed").unwrap().as_num(), Some(1.0));
 
+        // A short burst must leave RMB aim tracking active between bursts.
+        for (event, button, buttons) in [
+            ("mouse_down", "right", 2),
+            ("mouse_down", "left", 3),
+            ("mouse_up", "left", 2),
+            ("mouse_up", "right", 0),
+        ] {
+            vm.handle_input(client, &json!({
+                "t": event, "id": target.0, "button": button, "buttons": buttons
+            }).to_string());
+            assert_eq!(vm.mouse_down.contains_key(&client), buttons != 0);
+        }
+
+        assert_eq!(vm.get_var(&Value::Ref(client), "mouse_up_count").unwrap().as_num(), Some(3.0));
         // 2. Target deleted mid-hold: MouseUp referencing the deleted target ID must STILL invoke
         // client.MouseUp(null, null, ...) and clear vm.mouse_down so autofire never sticks!
         vm.handle_input(client, &json!({"t": "mouse_down", "id": target.0, "button": "left"}).to_string());
@@ -3574,7 +3603,7 @@ world/var/pre_wg = "unset"
         vm.handle_input(client, &json!({"t": "mouse_up", "id": target.0, "button": "left"}).to_string());
         assert!(!vm.mouse_down.contains_key(&client));
         assert_eq!(vm.get_var(&Value::Ref(client), "autofire_active").unwrap().as_num(), Some(0.0));
-        assert_eq!(vm.get_var(&Value::Ref(client), "mouse_up_count").unwrap().as_num(), Some(2.0));
+        assert_eq!(vm.get_var(&Value::Ref(client), "mouse_up_count").unwrap().as_num(), Some(4.0));
     }
 
     #[test]

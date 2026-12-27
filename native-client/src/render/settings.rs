@@ -41,13 +41,19 @@ impl Default for RenderSettings {
 impl RenderSettings {
     pub fn default_for_preset(preset: GraphicsPreset) -> Self {
         Self {
-            shared: SharedRenderSettings::default_for_preset(preset),
+            shared: SharedRenderSettings {
+                scaling_mode: MapScalingMode::Stretch,
+                fog_of_war: true,
+                ..SharedRenderSettings::default_for_preset(preset)
+            },
             volumetric_beams: preset == GraphicsPreset::Ultra,
             dust_density: DEFAULT_DUST_DENSITY,
         }
     }
     pub fn apply_preset(&mut self, preset: GraphicsPreset) {
         self.shared.apply_preset(preset);
+        self.shared.fog_of_war = true;
+        self.shared.scaling_mode = MapScalingMode::Stretch;
         if preset != GraphicsPreset::Custom {
             self.volumetric_beams = preset == GraphicsPreset::Ultra;
             self.dust_density = DEFAULT_DUST_DENSITY;
@@ -55,6 +61,8 @@ impl RenderSettings {
     }
     pub fn sanitize_clamped(&mut self) {
         self.shared.sanitize_clamped();
+        self.shared.fog_of_war = true;
+        self.shared.scaling_mode = MapScalingMode::Stretch;
         self.dust_density = if self.dust_density.is_finite() {
             self.dust_density.clamp(0., 1.)
         } else {

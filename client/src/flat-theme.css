@@ -1,30 +1,30 @@
 :root[data-style="flat"] {
-  --bg: #2a2a2a;
-  --bg-2: #181818;
-  --panel: #343434;
-  --panel-2: #3e3e3e;
-  --card: #343434;
-  --panel-glass: #2a2a2a;
-  --hover: #434343;
-  --sel: #4c4c4c;
+  --bg: #050505;
+  --bg-2: #090909;
+  --panel: #090909;
+  --panel-2: #303030;
+  --card: #090909;
+  --panel-glass: #050505;
+  --hover: #262626;
+  --sel: #383838;
   --sel-hover: #585858;
-  --line: #3e3e3e;
-  --line-2: #4c4c4c;
+  --line: #303030;
+  --line-2: #383838;
   --edge: #808080;
-  --fg: #ffffff;
-  --ink: #ffffff;
+  --fg: #ddd;
+  --ink: #ddd;
   --ink-2: #c2c2c2;
   --muted: #c2c2c2;
-  --faint: #9e9e9e;
-  --accent: #6fa0ff;
-  --accent-rgb: 43 103 213;
-  --accent-2: #2b67d5;
-  --accent-hover: #2e70ea;
-  --accent-strong: #2e70ea;
+  --faint: #999;
+  --accent: #ddd;
+  --accent-rgb: 221 221 221;
+  --accent-2: #626262;
+  --accent-hover: #777;
+  --accent-strong: #777;
   --accent-warm: #f0b24a;
   --accent-warm-rgb: 240 178 74;
-  --accent-ink: #10192b;
-  --cyan: #6fa0ff;
+  --accent-ink: #090909;
+  --cyan: #ddd;
   --ok: #92c34a;
   --warn: #f0b24a;
   --bad: #ff8a80;
@@ -33,10 +33,10 @@
   --radius-lg: 4px;
   --shadow: 0 8px 24px rgb(0 0 0 / .45);
   --shadow-sm: 0 4px 12px rgb(0 0 0 / .4);
-  --win-bar: #181818;
-  --win-strip: #2a2a2a;
-  --win-list: #181818;
-  --win-selected: #1f3257;
+  --win-bar: #090909;
+  --win-strip: #050505;
+  --win-list: #090909;
+  --win-selected: #303030;
   --win-edge: #0c0c0c;
   --titlebar-h: 34px;
   --game-titlebar-h: 34px;
@@ -45,7 +45,7 @@
 
 :root[data-style="flat"][data-theme="light"] {
   --bg: #dedede;
-  --bg-2: #ffffff;
+  --bg-2: #ddd;
   --panel: #f1f1f1;
   --panel-2: #e2e2e2;
   --card: #f1f1f1;
@@ -68,7 +68,7 @@
   --accent-strong: #1d4ca5;
   --accent-warm: #754b00;
   --accent-warm-rgb: 117 75 0;
-  --accent-ink: #ffffff;
+  --accent-ink: #ddd;
   --cyan: #2459bd;
   --ok: #2f660d;
   --warn: #754b00;
@@ -430,7 +430,7 @@
 :root[data-style="flat"] body:is([data-launcher-mode="web"], [data-native-mode]) {
   --action-start: var(--accent-2);
   --action-end: var(--accent-2);
-  --action-ink: #ffffff;
+  --action-ink: #ddd;
   --action-shadow: transparent;
   --glass-rim: transparent;
   --hero-bg-rgb: 42 42 42;
@@ -476,7 +476,7 @@
 }
 :root[data-style="flat"][data-theme="light"] body:is([data-launcher-mode="web"], [data-native-mode="launcher"]) {
   --bg: #e9edf4;
-  --bg-2: #ffffff;
+  --bg-2: #ddd;
   --panel: #fafbfe;
   --panel-2: #e3e8f1;
   --card: #fafbfe;
@@ -499,7 +499,7 @@
   --accent-strong: #1d53bd;
   --win-bar: #fafbfe;
   --win-strip: #edf1f8;
-  --win-list: #ffffff;
+  --win-list: #ddd;
   --win-selected: #d5e3fd;
   --win-edge: #aeb8ca;
   --hero-bg-rgb: 236 241 248;
@@ -728,4 +728,28 @@
 }
 @media (max-width: 580px) and (max-height: 640px) {
   :root[data-style="flat"] .dm-hero-stage { --hero-media: 110px; }
+}
+
+/* Match the Aleph game toolbar and lobby. */
+:root[data-style="flat"] .dm-settings-drawer {
+  font-family: Verdana, Geneva, sans-serif;
+  background: #090909;
+  color: #ddd;
+  border: 1px solid #303030;
+}
+:root[data-style="flat"] .dm-settings-drawer :is(button, input, select, section),
+:root[data-style="flat"] .dm-settings-drawer {
+  border-radius: 0;
+  box-shadow: none;
+}
+:root[data-style="flat"] .dm-settings-card {
+  padding: 12px;
+  background: #141414;
+  border: 1px solid #303030;
+}
+:root[data-style="flat"] .dm-settings-card .dm-seg-group button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding: 6px 4px;
+  font-size: 12px;
 }

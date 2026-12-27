@@ -47,14 +47,15 @@ export function qualityPreset(name: QualityPreset | 'classic' | 'modern' | 'low'
   const performance = preset === 'performance';
   const enhanced = preset === 'high' || preset === 'ultra';
   const ultra = preset === 'ultra';
-  return { preset, fpsLimit: 'vsync', scalingMode: 'fit', resolutionScale: enhanced ? '100%' : 'auto-integer',
-    antiAliasing: ultra ? 'smaa' : enhanced ? 'sharp-bilinear' : 'off', sharpening: ultra ? 0.25 : 0, giIntensity: 0.7,
+  return { preset, fpsLimit: 'vsync', scalingMode: 'stretch', resolutionScale: enhanced ? '100%' : 'auto-integer',
+    antiAliasing: ultra ? 'smaa' : performance ? 'off' : 'sharp-bilinear', sharpening: ultra ? 0.25 : 0, giIntensity: 0.7,
     reducePlaneFilters: performance, smoothLighting: enhanced, bloom: ultra ? 'medium' : enhanced ? 'subtle' : 'off',
     gi2d: ultra, giQuality: 'fast', reliefSpecular: false, volumetric: ultra, dustDensity: .35,
     tonemap: enhanced ? 'aces' : 'off', hidpiMaptext: !performance, atmosphere: false };
 }
 
 export function overrideQuality(q: GraphicsQuality, option: GraphicsOption, value: unknown): GraphicsQuality {
+  if (option === 'scalingMode') return q;
   // A native save may use a fractional resolution or monitor-specific FPS cap.
   if (option === 'resolutionScale' && (typeof value === 'number' || typeof value === 'string' && value.endsWith('%'))) {
     const scale = Number((resolutionFactor(value) * 100).toFixed(5));

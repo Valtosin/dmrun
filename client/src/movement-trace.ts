@@ -191,11 +191,11 @@ export class MovementTrace<T extends UploadEvent> {
     }
   }
 
-  async download(durationMs: number, renderer?: TraceRenderer) {
+  async download(durationMs: number, renderer?: TraceRenderer, renderSummary?: object) {
     this.seal();
     this.downloads++;
     try {
-      const header = JSON.stringify({ version: 2, durationMs, renderer, droppedEvents: this.dropped,
+      const header = JSON.stringify({ version: 2, durationMs, renderer, renderSummary, droppedEvents: this.dropped,
         evictedEvents: this.evicted, uploadSessionId: this.upload?.sessionId });
       const chunks = [...this.chunks.entries()];
       const parts: BlobPart[] = [`${header.slice(0, -1)},"events":[`];

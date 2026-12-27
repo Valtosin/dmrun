@@ -51,8 +51,10 @@ function cursorCss(frame: CursorFrame, spec: MapCursorSpec, maxSize: CursorSize)
   const { url, width, height, sourceWidth, sourceHeight } = frame;
   if (!url || ![width, height, sourceWidth, sourceHeight].every(size => Number.isSafeInteger(size) && size > 0) ||
       width > maxSize || height > maxSize) return 'auto';
-  const hotspotX = spec.hotspotX ?? finiteNumber(frame.hotspotX) ?? 0;
-  const hotspotY = spec.hotspotY ?? finiteNumber(frame.hotspotY) ?? 0;
+  // Aleph's examine sprite has transparent padding and no embedded hotspot.
+  const examine = spec.icon === 'icons/effects/mouse_pointers/examine_pointer.dmi';
+  const hotspotX = spec.hotspotX ?? finiteNumber(frame.hotspotX) ?? (examine ? 17 : 0);
+  const hotspotY = spec.hotspotY ?? finiteNumber(frame.hotspotY) ?? (examine ? 16 : 0);
   const x = Math.min(width - 1, Math.max(0, Math.round(hotspotX * (width / sourceWidth))));
   const y = Math.min(height - 1, Math.max(0, Math.round(hotspotY * (height / sourceHeight))));
   const escaped = url.replace(/["\\\u0000-\u001f\u007f]/g, char => `\\${char.charCodeAt(0).toString(16)} `);
