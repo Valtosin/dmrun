@@ -2603,7 +2603,7 @@ fn bench_s2_soa_chunked_binary() {
                     for rx in &rxs { while rx.try_recv().is_ok() {} }
                 }
                 let active_ms = total_active.as_secs_f64() * 1e3 / active_ticks as f64;
-                let stats = vm.caches.view_pass.as_ref().map_or_default(|vp| vp.chunks.stats);
+                let stats = vm.caches.view_pass.as_ref().map_or_else(Default::default, |vp| vp.chunks.stats);
 
                 parallel::set_test_view_threads(None);
                 chunk_fanout::set_test_chunk_fanout(None);

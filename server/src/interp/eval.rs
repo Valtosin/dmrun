@@ -955,7 +955,7 @@ impl Vm {
                     }
                     AssignOp::BitOrAssign => {
                         let to_add: Vec<Value> = if self.obj(owner).is_some_and(|o| o.kind == Kind::Area) {
-                            let current: crate::fast::HashSet<ObjId> = self.obj(owner).map_or_default(|area| {
+                            let current: crate::fast::HashSet<ObjId> = self.obj(owner).map_or_else(Default::default, |area| {
                                 let mut set = crate::fast::HashSet::default();
                                 for t in area.contents.iter() {
                                     if let Some(turf) = self.obj(t).filter(|o| o.kind == Kind::Turf) {
