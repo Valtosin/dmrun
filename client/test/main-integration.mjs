@@ -2044,6 +2044,28 @@ test('game entry integrates the shell, iframe bridge and wire protocol', async t
     setLocale('en');
   });
 
+  await t.test('F3 and the F4 graph show only public server timing', () => {
+    const dev = game.devtools;
+    dev.toggleTelemetry(true);
+    dev.toggleInspector(true);
+    const panel = get('inspector');
+    const graph = panel.querySelector('.insp-tabs').children.find(b => b.dataset.inspectorFocus === 'graph');
+    graph.onclick();
+    ws.receive({ t: 'server_stats', avg_tick_ms: 3.25, budget_ms: 50 });
+    for (const root of [get('telemetry'), panel]) {
+      assert.match(root.textContent, /3\.25 \/ 50 ms/);
+    }
+    // A legacy server's additional counters must not reappear in either panel.
+    ws.receive({ t: 'stats', avg_tick_ms: 4.5, budget_ms: 50, objs: 987654, vm: { compiled: 987654 } });
+    for (const root of [get('telemetry'), panel]) {
+      assert.match(root.textContent, /4\.50 \/ 50 ms/);
+      assert.doesNotMatch(root.textContent, /987654|undefined|NaN/);
+    }
+    panel.querySelector('.insp-tabs').children[0].onclick();
+    dev.toggleInspector(false);
+    dev.toggleTelemetry(false);
+  });
+
   await t.test('F3 downloads a local trace and discards it when closed', async st => {
     const dev = game.devtools;
     assert.equal(dev.movement, undefined);

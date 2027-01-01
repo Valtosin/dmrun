@@ -29,6 +29,10 @@ export interface TelemetrySnapshot {
   server: ServerStatsMsg | null;
 }
 
+function tickTiming(s: ServerStatsMsg): string {
+  return text('telTickValues', { average: s.avg_tick_ms.toFixed(2), budget: s.budget_ms.toFixed(0) });
+}
+
 const BLEND_NAMES = ['inspBlendDefault', 'inspBlendIcon', 'inspBlendUnderlay', 'inspBlendAdd', 'inspBlendMultiply', 'inspBlendSubtract'] as const;
 
 /** Summarize active planes, sprite counts, render-target dependencies, and filters. */
@@ -601,15 +605,7 @@ export class DevTools {
     row(text('telScene'), text('telSceneValues', { sprites: snap.sprites, emitters: snap.emitters, maptexts: snap.maptexts }));
     row(text('telTraffic'), text('telTrafficValues', { kbps: snap.kbps.toFixed(1), saved: snap.deltaSavedPct.toFixed(1) }));
     if (snap.server) {
-      const s = snap.server;
-      row(text('telTick'), text('telTickValues', { average: s.avg_tick_ms.toFixed(2), budget: s.budget_ms.toFixed(0) }));
-      row(text('telWorld'), text('telWorldValues', { objs: s.objs, tasks: s.tasks, spawns: s.spawns }));
-      const fic = s.vm.field_ic_hits + s.vm.field_ic_misses;
-      const callsStr = s.vm.calls >= 1e6 ? `${(s.vm.calls / 1e6).toFixed(1)}M` : s.vm.calls >= 1e3 ? `${(s.vm.calls / 1e3).toFixed(1)}k` : String(s.vm.calls);
-      const vmSummary = !s.vm.enabled ? text('telInterpreter')
-        : fic > 0 ? text('telVmHit', { compiled: s.vm.compiled, hit: Math.round(s.vm.field_ic_hits / fic * 100) })
-          : text('telVmCalls', { compiled: s.vm.compiled, calls: callsStr });
-      row(text('telVm'), vmSummary);
+      row(text('telTick'), tickTiming(snap.server));
     }
     this.telemetryBody.append(grid);
 
@@ -768,22 +764,11 @@ export class DevTools {
 
   private renderGraphTab(body: HTMLElement) {
     if (this.server) {
-      const s = this.server;
-      const vmCard = el('div', 'insp-card');
+      const card = el('div', 'insp-card');
       const kv = el('div', 'insp-kv');
-      kvRow(kv, text('inspTicks'), `${s.ticks} / ${s.wt.toFixed(1)}`);
-      kvRow(kv, text('inspTickMs'), text('inspTickValues', { ms: s.tick_ms.toFixed(2), average: s.avg_tick_ms.toFixed(2), budget: s.budget_ms.toFixed(0) }));
-      kvRow(kv, text('inspTasks'), text('inspTaskValues', { objs: s.objs, tasks: s.tasks, spawns: s.spawns }));
-      kvRow(kv, text('inspCaches'), text('inspCacheValues', { appearances: s.appearances, icons: s.icons }));
-      kvRow(kv, text('inspVM'), s.vm.enabled ? text('inspVMValues', { compiled: s.vm.compiled, fallback: s.vm.fallback }) : text('inspDisabled'));
-      const fic = s.vm.field_ic_hits + s.vm.field_ic_misses;
-      const cic = s.vm.call_ic_hits + s.vm.call_ic_misses;
-      const callsStr = s.vm.calls >= 1e6 ? `${(s.vm.calls / 1e6).toFixed(2)}M` : String(s.vm.calls);
-      kvRow(kv, text(fic || cic ? 'inspIC' : 'inspCalls'), fic || cic
-        ? `${fic ? `${Math.round((s.vm.field_ic_hits / fic) * 100)}%` : '-'} / ${cic ? `${Math.round((s.vm.call_ic_hits / cic) * 100)}%` : '-'}`
-        : callsStr);
-      vmCard.append(kv);
-      body.append(vmCard);
+      kvRow(kv, text('telTick'), tickTiming(this.server));
+      card.append(kv);
+      body.append(card);
     }
 
     const { ops, masters } = this.graphSource();

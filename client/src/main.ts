@@ -1640,6 +1640,7 @@ class Game extends InGameShellController {
       case 'winclone':
         this.winclone(String(m.src), String(m.id));
         break;
+      case 'server_stats':
       case 'stats':
         this.devtools.recordServerStats(m);
         break;

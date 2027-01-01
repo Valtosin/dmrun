@@ -192,29 +192,11 @@ export interface ViewDelta extends TransportView {
   screen: ScreenObj[]; screen_order: number[];
 }
 
+/** Older servers send these same timings alongside private counters in "stats". */
 export interface ServerStatsMsg {
-  t: 'stats';
-  ticks: number;
-  wt: number;
-  tick_ms: number;
+  t: 'server_stats' | 'stats';
   avg_tick_ms: number;
   budget_ms: number;
-  objs: number;
-  tasks: number;
-  spawns: number;
-  appearances: number;
-  icons: number;
-  clients: number;
-  vm: {
-    enabled: boolean;
-    compiled: number;
-    fallback: number;
-    calls: number;
-    field_ic_hits: number;
-    field_ic_misses: number;
-    call_ic_hits: number;
-    call_ic_misses: number;
-  };
 }
 
 export interface InspectReplyMsg {

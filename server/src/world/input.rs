@@ -1377,31 +1377,14 @@ impl Vm {
         });
     }
 
+    /// Public allowlist shared by periodic broadcasts and explicit telemetry requests.
+    /// Legacy clients expect a full VM snapshot on "stats", so use the timing-only tag.
     pub fn server_stats_json(&self) -> serde_json::Value {
-        let lag = self.tick_lag();
+        let round_ms = |ms: f32| (f64::from(ms) * 100.0).round() / 100.0;
         json!({
-            "t": "stats",
-            "ticks": self.tick_count,
-            "wt": self.time,
-            "tick_ms": (self.last_tick_ms * 100.0).round() / 100.0,
-            "avg_tick_ms": (self.avg_tick_ms * 100.0).round() / 100.0,
-            "budget_ms": (lag * 100.0 * 100.0).round() / 100.0,
-            "objs": self.objs.len().saturating_sub(self.deleted_count),
-            "tasks": self.tasks.len(),
-            "spawns": self.spawns.len(),
-            "appearances": self.appearance_cache.len(),
-            "icons": self.ext.icons.len(),
-            "clients": self.clients.len(),
-            "vm": {
-                "enabled": self.vm_enabled,
-                "compiled": self.vm_stats.compiled_ok,
-                "fallback": self.vm_stats.compiled_fallback,
-                "calls": self.vm_stats.vm_calls,
-                "field_ic_hits": self.vm_stats.field_ic_hits,
-                "field_ic_misses": self.vm_stats.field_ic_misses,
-                "call_ic_hits": self.vm_stats.call_ic_hits,
-                "call_ic_misses": self.vm_stats.call_ic_misses,
-            }
+            "t": "server_stats",
+            "avg_tick_ms": round_ms(self.avg_tick_ms),
+            "budget_ms": round_ms(self.tick_lag() * 100.0),
         })
     }
 
@@ -1535,9 +1518,11 @@ fn direction_proc(dir: i32) -> &'static str {
 }
 
 fn client_inspect_enabled() -> bool {
-    crate::settings::env_var("DMRUN_ALLOW_INSPECT")
-        .ok()
-        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+    // A runtime setting must never expose DM variables in a release build.
+    cfg!(debug_assertions)
+        && crate::settings::env_var("DMRUN_ALLOW_INSPECT")
+            .ok()
+            .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
 }
 
 #[cfg(test)]
@@ -1915,9 +1900,43 @@ mod tests {
         assert_eq!(ok["type"], "/obj/item/crate");
         assert_eq!(ok["name"], "Secret Crate");
         assert_eq!(ok["coords"], json!([6, 5, 1]));
-        let stats = vm.server_stats_json();
-        assert_eq!(stats["t"], "stats");
-        assert_eq!(stats["clients"], 1);
+    }
+
+    #[test]
+    fn player_telemetry_only_exposes_tick_timing_on_request_and_broadcast() {
+        let mut vm = test_vm("world/tick_lag = 1\n/mob/New()\n  loc = locate(1, 1, 1)\n  ..()\n");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let client = vm.connect(
+            &Login {
+                key: "Player".into(),
+                locale: "en".into(),
+                token: String::new(),
+                cid: String::new(),
+                address: "198.51.100.42".into(),
+                view_delta: false,
+            },
+            crate::net::WsOut::from_channel(tx),
+        );
+        while rx.try_recv().is_ok() {}
+        vm.avg_tick_ms = 12.3456;
+        vm.handle_input(client, r#"{"t":"telemetry"}"#);
+        let reply: serde_json::Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
+        assert_eq!(reply, json!({"t":"server_stats","avg_tick_ms":12.35,"budget_ms":100.0}));
+
+        // The tenth tick with a one-decisecond tick lag triggers the one-second broadcast.
+        vm.tick_count = 9;
+        vm.tick();
+        let updates: Vec<serde_json::Value> = rx.try_iter()
+            .map(|raw| serde_json::from_str::<serde_json::Value>(&raw).unwrap())
+            .filter(|packet| matches!(packet["t"].as_str(), Some("stats" | "server_stats")))
+            .collect();
+        assert_eq!(updates.len(), 1);
+        assert!(updates[0]["avg_tick_ms"].is_number());
+        assert_eq!(updates[0], json!({
+            "t": "server_stats",
+            "avg_tick_ms": updates[0]["avg_tick_ms"],
+            "budget_ms": 100.0,
+        }));
     }
 
     #[test]
@@ -1945,9 +1964,7 @@ mod tests {
         while rx.try_recv().is_ok() {}
         vm.handle_input(client, &format!(r#"{{"t":"inspect","id":{}}}"#, safe.0));
         let msg: serde_json::Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
-        assert_eq!(msg["t"], "inspect_reply");
-        assert_eq!(msg["error"], "forbidden");
-        assert!(msg.get("vars").is_none());
+        assert_eq!(msg, json!({"t":"inspect_reply", "id":safe.0, "error":"forbidden"}));
     }
 
     #[test]

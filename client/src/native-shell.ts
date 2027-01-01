@@ -1159,6 +1159,7 @@ export class NativeShell extends InGameShellController {
       case 'inspect_reply':
         this.host.onInspectReply(msg);
         return;
+      case 'server_stats':
       case 'stats':
         if (this.host.inspector?.isInspectorOpen) this.host.inspector.recordServerStats(msg);
         return;

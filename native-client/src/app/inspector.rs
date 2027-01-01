@@ -1,4 +1,4 @@
-//! Developer-mode F4 requests. Only the server can supply atom variables and VM state.
+//! Developer-mode F4 requests. Plane data is local. Release servers deny atom inspection.
 use super::*;
 
 impl DmrunApp {

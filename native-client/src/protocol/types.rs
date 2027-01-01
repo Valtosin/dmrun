@@ -1440,7 +1440,7 @@ impl ServerPacket {
                     .unwrap_or("")
                     .to_string(),
             },
-            "stats" => Self::Stats(v),
+            "server_stats" | "stats" => Self::Stats(v),
             _ => Self::Unknown(tag, v),
         }
     }
@@ -1750,6 +1750,11 @@ mod tests {
 
     #[test]
     fn parses_all_extended_server_packets_and_reply_helpers() {
+        for tag in ["server_stats", "stats"] {
+            let msg = serde_json::json!({"t": tag, "avg_tick_ms": 3.25, "budget_ms": 50});
+            assert!(matches!(ServerPacket::from_value(msg.clone()), ServerPacket::Stats(v) if v == msg));
+        }
+
         // MapCursor (object + string + reset)
         match ServerPacket::from_json_str(
             r#"{"t":"map_cursor","cursor":{"icon":"icons/cursors.dmi","state":"target","hotspotX":16,"hotspotY":16}}"#,

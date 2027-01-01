@@ -2432,6 +2432,8 @@ test('native F4 inspector uses the shared drawer and consumes live plane and ato
   assert.match(panel.textContent,/abc/);
   panel.querySelector('[data-inspector-focus=graph]').click();
   assert.match(panel.textContent,/lighting_plane/);
+  shell.handleHostMessage({t:'server_stats',avg_tick_ms:3.25,budget_ms:50});
+  assert.match(panel.textContent,/3\.25 \/ 50 ms/);
   f4();
   assert.equal(panel.hidden, true);
 });
